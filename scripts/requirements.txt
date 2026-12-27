@@ -1,0 +1,15 @@
+# python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
+# torch (with triton) comes from AMD's ROCm wheel index, which also lists other versions of numpy and more;
+# pip considers every index it is given, so only the torch pin names the +rocm version.
+--extra-index-url https://stable.repo.amd.com/rocm/whl-next/
+torch[device-gfx1201]==2.13.0+rocm10.2.0
+numpy
+safetensors
+tokenizers
+transformers>=5.27.1   # ref.py record and golden.py: the qwen3_5, qwen4_exp and inkling2_loop classes (5.27.1 has them)
+regex          # Qwen4's tokenizer (golden.py)
+pillow         # golden.py's vision goldens: image files
+torchvision==0.28.0+rocm10.2.0   # golden.py's vision goldens: the checkpoint's image processor (resize, normalise); the one built for the torch above
+Jinja2
+huggingface_hub
+# flash-linear-attention   # only to remake the kernel goldens (fla-core: the reference of the cumsum and the recurrent rule)
