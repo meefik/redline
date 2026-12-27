@@ -1,0 +1,5 @@
+# Inkling-2-Mini: its host sources, kernels in models/inkling-2-mini/kernels.
+SRC := engine/image.c engine/session.c engine/prefill.c engine/spec.c engine/batch.c engine/api.c engine/tier.c engine/ckpt.c engine/kvpool.c engine/red.c engine/tok.c engine/dev.c layers/attn.c layers/lin.c layers/tq.c layers/drafter.c engine/drafter_bind.c layers/stats.c layers/rowpick.c models/inkling-2-mini/ops.c engine/weights.c engine/sample.c models/inkling-2-mini/run.c engine/json.c models/inkling-2-mini/chat.c engine/serve.c engine/chat_text.c engine/run_base.c engine/http.c
+LAYER_KERNELS := attn_prefill attn_verify drafter kv_store lin mm_i8 rotq rowpick stats tq_dequant tq_embed tq_gemv   # the shared kernels (layers/kernels) this model links
+LAYER_TESTS := rowpick_check lin_check drafter_ops_check attn_ws_check kv_store_check  # layers/test/*.c checked in this model's build
+RUN_OWN_TESTS := serve_check serve_clients_check serve_sessions_check serve_concurrent_check   # models/inkling-2-mini/test/*.c that run the built executable: no engine link
