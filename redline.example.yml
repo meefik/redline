@@ -1,0 +1,88 @@
+# redline.yml: the settings of `redline serve` (--config FILE, else ./redline.yml, else redline.yml next to redline). Optional.
+# Copy it to redline.yml and uncomment what you change. Numbers take k (x1,024) and M (x1,048,576); ${VAR} inserts an environment
+# variable (unset: an error; $$ is a $). A YAML subset: block mappings and lists, flow [a, b] and {k: v} (not nested), comments.
+# An unknown key or a bad value stops the server with its line.
+
+version: 1
+
+server:
+  # listen: 127.0.0.1:8000      # 0.0.0.0:8000: every interface
+  # api_key: ${REDLINE_API_KEY} # bearer token for all but /health (default: none)
+  # models_dir: models          # relative to this file (default ./models, else models/ next to redline)
+  # keep_alive: 10m             # idle time before a model unloads: 30s, 10m, 1h; 0 at once; -1 never
+  # max_concurrent: 1           # conversations a model keeps resident, 1-16
+
+# Without `models`, every folder of models_dir with .red files is a model named after it, in name order. With it, only these, in this
+# order; the first serves a request that names no model while none is loaded. A model's keys override the server's. Below: the published
+# models at their defaults, but max_concurrent.
+# models:
+#   qwen4-35b-a3b:              # the name requests use
+#     path: qwen4-35b-a3b       # folder in models_dir (default: the name)
+#     aliases: []               # other names, at most 8
+#     keep_alive: 10m
+#     max_concurrent: 3         # each conversation takes memory (Inkling about 0.5 GB)
+#     gpu: 0                    # the GPU its worker uses; models on different GPUs are loaded together, models on one GPU take turns
+#     draft: true               # false: no drafted decode, drafter not loaded
+#     images:                   # with vision.red in the folder
+#       max_pixels: 4194304     # a larger picture is scaled down to this (65536-16777216)
+#     kv:
+#       gpu_tokens: 512k        # KV pool shared by the conversations (Qwen4: half the context)
+#       ram_tokens: 0           # host RAM for whole conversations off the GPU, as the KV of this many tokens
+#     request_defaults:         # for fields a request leaves out
+#       temperature: 1.0        # 0-2
+#       top_p: 0.95
+#       top_k: 20               # 0 or -1: off (no drafted decode above 64)
+#       # max_tokens: 1000      # default: up to the context
+#       enable_thinking: true
+#       reasoning_effort: high  # xhigh, high, low, off
+#       preserve_thinking: true # false: drop thinking before the last user message
+#   qwen3_8-27b:
+#     path: qwen3_8-27b
+#     aliases: []
+#     keep_alive: 10m
+#     max_concurrent: 3
+#     draft: true
+#     images:                   # with vision.red in the folder
+#       max_pixels: 4194304
+#     kv:
+#       gpu_tokens: 256k
+#       ram_tokens: 0
+#     request_defaults:
+#       temperature: 1.0
+#       top_p: 0.95
+#       top_k: 20
+#       enable_thinking: true
+#       reasoning_effort: medium  # xhigh, medium, low
+#       preserve_thinking: true
+#   inkling-2-mini:
+#     path: inkling-2-mini
+#     aliases: []
+#     keep_alive: 10m
+#     max_concurrent: 2     # 3 do not fit a 32 GB card beside the 1M pool: lower kv.gpu_tokens for more
+#     draft: true
+#     kv:
+#       gpu_tokens: 1M          # 16 KiB a token: the whole context takes about 17 GB
+#       ram_tokens: 0
+#     request_defaults:         # no preserve_thinking in its template
+#       temperature: 1.0
+#       top_p: 1.0
+#       top_k: 20
+#       enable_thinking: true
+#       reasoning_effort: high    # none, minimal, low, medium, high, xhigh, max
+#   muse-glimmer-1_5-30b:
+#     path: muse-glimmer-1_5-30b
+#     aliases: []
+#     keep_alive: 10m
+#     max_concurrent: 3         # each conversation takes about 83 MB for its sliding-window layers, and its pages of the shared KV pool
+#     draft: true
+#     images:                   # with vision.red in the folder
+#       max_pixels: 4194304
+#     kv:
+#       gpu_tokens: 1M          # 6.6 KB a token: the whole context takes about 7 GB
+#       ram_tokens: 0
+#     request_defaults:
+#       temperature: 1.0
+#       top_p: 0.95
+#       top_k: 64
+#       enable_thinking: true
+#       reasoning_effort: xhigh   # low, medium, high, xhigh (thinking off is low)
