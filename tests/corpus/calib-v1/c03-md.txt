@@ -1,0 +1,138 @@
+# Design Doc: Deadline-Aware Scheduling for the `lathe` Batch Runner
+
+**Owner:** Rosalind Achterberg
+**Contributors:** Kenji Mbeki, Ugo Delacroix
+**Status:** draft for review
+**Target release:** lathe 4.2
+
+## Problem
+
+`lathe` runs roughly 90,000 batch jobs a day across a shared pool of 1,400 worker slots. Today's scheduler is a priority queue with three static levels (`low`, `normal`, `high`) and first-in-first-out ordering inside each level. It has served us well, but three complaints keep arriving:
+
+1. **Starvation.** Under sustained load, `low` jobs wait for hours, and sometimes days, because `normal` jobs keep arriving.
+2. **Priority inflation.** Teams mark everything `high` because it is the only lever they have. At last count, 61 percent of submitted jobs were `high`, which makes the label meaningless.
+3. **Missed deadlines with idle capacity.** A nightly report that must finish by 06:00 may sit behind a bulk reindex that has no deadline at all, while the cluster is perfectly able to run both if ordered differently.
+
+The common thread is that priority describes how much someone *wants* a job, whereas what the business actually cares about is *when* the result is needed.
+
+## Proposal in one paragraph
+
+Replace static priorities with an optional **deadline** and an **estimated duration** on each job, and schedule using least-slack-first among jobs that have a deadline, with a fair-share backstop for those that do not. Slack is `deadline - now - remaining_estimate`. A job with small slack is more urgent than one with large slack, regardless of who submitted it.
+
+## Definitions
+
+| Term | Meaning |
+|---|---|
+| Slot | One unit of worker capacity: 4 vCPU, 16 GiB. Jobs request 1 to 32 slots. |
+| Estimate | Predicted wall-clock duration, from history for the same job template (median of the last 20 runs, padded by 15 percent). |
+| Slack | Time between now and the latest start that still meets the deadline. |
+| Tenant | The owning team. Fair share is computed per tenant. |
+| Backstop | The fallback ordering for jobs without a deadline. |
+
+## Detailed design
+
+### Ordering
+
+At every scheduling tick (every two seconds) the scheduler builds a list of runnable jobs and orders it with the following comparison:
+
+1. Jobs whose slack is **negative** (already predicted to miss) come first, ordered by *least negative* slack. This sounds backwards, but it matters: a job that is slightly late can still be rescued, whereas one that is hopelessly late would only waste capacity that could save others.
+2. Jobs with **positive slack under 30 minutes** are next, ordered by smallest slack.
+3. Everything else is ordered by **deficit round robin** across tenants, weighted by each tenant's purchased share.
+
+The thirty-minute threshold is a tunable called `urgency_window`. It exists so that jobs with comfortable deadlines do not jump ahead of fair-share work prematurely, which would otherwise cause a cliff effect: at 02:00 nothing is urgent, at 05:30 everything is.
+
+### Estimates and their errors
+
+Everything depends on the estimate. A wrong estimate gives wrong slack, so we handle three cases explicitly:
+
+- **No history.** New job templates get a conservative default of 40 minutes and a flag, `estimate_source=default`. The scheduler treats them as having a wider uncertainty band.
+- **High variance.** If the coefficient of variation across the last 20 runs exceeds 0.5, the estimate uses the 90th percentile instead of the median.
+- **Running overrun.** If a job exceeds its estimate, remaining time is re-estimated as `max(10 minutes, 25 percent of elapsed)`, so slack keeps shrinking rather than being frozen at zero.
+
+### Preemption
+
+Preemption is the dangerous part and is **off by default** in the first release. When enabled, a running job may be preempted only if all of the following hold:
+
+1. It is marked `preemptible: true` by its owner.
+2. It has run for less than 20 percent of its estimate, so that little work is lost.
+3. A waiting job has negative slack and cannot otherwise be placed.
+4. The victim's tenant is currently above its fair share.
+
+Preempted jobs are checkpointed if they support it, and otherwise requeued from scratch with their original submission time preserved.
+
+### Admission control
+
+A job submitted with an impossible deadline (`deadline < now + estimate`) is rejected immediately with a clear message, rather than accepted and silently missed. Operators can pass `--force` to accept it anyway; it is then tagged `at_risk`.
+
+### Pseudocode
+
+```python
+def order_runnable(jobs, now, cfg, tenants):
+    late, urgent, rest = [], [], []
+    for j in jobs:
+        if j.deadline is None:
+            rest.append(j)
+            continue
+        slack = j.deadline - now - j.remaining_estimate()
+        if slack < timedelta(0):
+            late.append((slack, j))
+        elif slack < cfg.urgency_window:
+            urgent.append((slack, j))
+        else:
+            rest.append(j)
+
+    late.sort(key=lambda p: -p[0])      # least negative first
+    urgent.sort(key=lambda p: p[0])     # smallest slack first
+    ordered = [j for _, j in late] + [j for _, j in urgent]
+    ordered += deficit_round_robin(rest, tenants)
+    return ordered
+```
+
+## Migration
+
+Existing jobs have no deadline, so on day one the new scheduler behaves exactly like deficit round robin over the old priorities, mapped to weights (`low`=1, `normal`=4, `high`=8) so ordering stays familiar. Teams opt in to deadlines by adding `deadline: "06:00"` (daily) or `deadline: "+4h"` (relative) in the job spec. We will publish a table of which deadline jobs were predicted to miss, and which actually did, once a week, so teams can calibrate.
+
+The legacy `priority` field remains accepted for two releases and then logs a deprecation warning. We will not remove it in 4.x.
+
+## Metrics and success criteria
+
+| Metric | Today | Target |
+|---|---|---|
+| Median queue wait, `low` jobs | 3 h 10 m | under 45 m |
+| Deadline hit rate (jobs with a deadline) | n/a | 98 percent |
+| Share of jobs marked `high` | 61 percent | under 15 percent |
+| Scheduler tick duration at 20,000 queued jobs | 180 ms | under 250 ms |
+
+The last row is a guardrail: sorting by slack is cheap, but recomputing estimates every tick is not, so remaining estimates are cached and refreshed every 30 seconds.
+
+## Alternatives considered
+
+**Earliest deadline first (EDF).** Optimal for single-resource preemptible problems, but our jobs request multiple slots and mostly cannot be preempted, so EDF can leave capacity fragmented. Least slack accounts for the job's own duration and was closer to what operators wanted.
+
+**Per-tenant quotas only.** Solves starvation and inflation, but not deadlines. Considered as the minimal fallback if this design is judged too risky.
+
+**Letting teams specify numeric priorities 1 to 100.** Would make inflation worse. Rejected.
+
+## Risks
+
+- *Gaming.* Teams will set deadlines earlier than needed. Mitigation: show each team its "deadline padding" (how much earlier jobs finished than required) in the weekly report, and weight future urgency by observed honesty only if the problem is severe.
+- *Estimate feedback loops.* If an urgent job gets extra resources and finishes faster, its history shortens and its next estimate is optimistic. We record the slot count in history and normalise by it.
+- *Operational surprise.* Operators are used to reading the queue top to bottom. We will add a `lathe queue --explain` command that shows each job's slack and the reason for its position.
+
+```text
+$ lathe queue --explain --limit 3
+POS  JOB                    TENANT    SLACK    WHY
+ 1   nightly-ledger-close   finance   -4m      late (rescuable)
+ 2   fraud-features-daily   risk      +11m     urgent (window 30m)
+ 3   thumbs-backfill        media     n/a      fair share, deficit 212
+```
+
+## Open questions
+
+1. Should `urgency_window` scale with the job's estimate? A three-minute job and a six-hour job probably deserve different windows.
+2. How do we treat dependency chains? If job B needs job A, B's deadline implies a deadline for A. The first release will not propagate this automatically, and the doc owners would like to hear whether that is acceptable.
+3. Do we publish slack to users in the UI, or only to operators?
+
+## Timeline
+
+Prototype and simulator on replayed production traces by the end of the month. Shadow mode (scheduler computes its order and logs differences, but the old order is used) for two weeks. Opt-in release to three pilot teams, then general availability in 4.2 if the deadline hit rate on the pilots exceeds 95 percent.

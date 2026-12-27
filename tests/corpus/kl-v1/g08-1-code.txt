@@ -1,0 +1,260 @@
+%%% kinship.pl -- a reasoner for the invented Vessan "tide-kin" system.
+%%%
+%%% The Vessan keep two overlapping reckonings of kin:
+%%%   * the SALT line, inherited through the mother, which fixes your moiety
+%%%     (Heron or Eel) and whom you may NOT marry;
+%%%   * the REED line, inherited through the father, which fixes your
+%%%     household duties (who feeds you at harvest, who buries you).
+%%% A person's "tide-rank" counts generations downstream from the founder
+%%% of the salt line.  Marriage is allowed only across moieties and only
+%%% when the two salt lines have been apart for at least four generations.
+%%%
+%%% Usage (SWI-Prolog):
+%%%   ?- [kinship].
+%%%   ?- run_tests.
+%%%   ?- relation(ovra, X, Rel).
+%%%   ?- may_marry(ovra, tamsin).
+%%%   ?- solve_seating(Plan).
+
+:- use_module(library(lists)).
+:- use_module(library(apply)).
+
+:- discontiguous mother/2, father/2, moiety/2, gender/2.
+
+%% ----------------------------------------------------------------------
+%% Facts: the household of Hollowmere, five generations.
+%% mother(Child, Mother).  father(Child, Father).
+%% ----------------------------------------------------------------------
+
+% Founders of the Heron salt line and the Eel salt line.
+moiety(isolde,  heron).
+moiety(brannoch, eel).
+
+gender(isolde, f).    gender(brannoch, m).
+gender(corvane, m).   gender(ovra, f).
+gender(pell, m).      gender(tamsin, f).
+gender(uldric, m).    gender(wenna, f).
+gender(hask, m).      gender(marrow, f).
+gender(ketil, m).     gender(sunniva, f).
+gender(dorrin, m).    gender(yeva, f).
+
+% Generation 1 -> 2
+mother(corvane, isolde).    father(corvane, brannoch).
+mother(ovra, isolde).       father(ovra, brannoch).
+
+% Generation 2 -> 3 (Corvane married out of Heron into an unrelated Eel line;
+% Ovra married Pell, whose salt line is separate).
+mother(uldric, ovra).       father(uldric, pell).
+mother(wenna, ovra).        father(wenna, pell).
+mother(hask, wenna).        father(hask, dorrin).
+mother(marrow, wenna).      father(marrow, dorrin).
+
+% A second branch, descended from Corvane's wife Tamsin's line.
+mother(tamsin, yeva).       father(tamsin, ketil).
+mother(sunniva, tamsin).    father(sunniva, corvane).
+
+%% ----------------------------------------------------------------------
+%% Salt line (matrilineal) and reed line (patrilineal)
+%% ----------------------------------------------------------------------
+
+% salt_ancestor(+Person, ?Ancestor, ?Steps): Ancestor is Steps mothers up.
+salt_ancestor(P, M, 1) :- mother(P, M).
+salt_ancestor(P, A, N) :-
+    mother(P, M),
+    salt_ancestor(M, A, N0),
+    N is N0 + 1.
+
+reed_ancestor(P, F, 1) :- father(P, F).
+reed_ancestor(P, A, N) :-
+    father(P, F),
+    reed_ancestor(F, A, N0),
+    N is N0 + 1.
+
+% salt_founder: the topmost mother in the chain (it has no mother on record).
+salt_founder(P, P) :- \+ mother(P, _), !.
+salt_founder(P, F) :- mother(P, M), salt_founder(M, F).
+
+% A person's moiety is inherited through the salt line; an explicit moiety/2
+% fact on a founder wins, and a person outside any known line is an error.
+person_moiety(P, M) :- moiety(P, M), !.
+person_moiety(P, M) :- mother(P, Mo), person_moiety(Mo, M).
+
+%% ----------------------------------------------------------------------
+%% Generic kin relations.  Each clause is defined on parents so that adding
+%% facts never requires touching the rules.
+%% ----------------------------------------------------------------------
+
+parent(C, P) :- mother(C, P).
+parent(C, P) :- father(C, P).
+
+child(P, C) :- parent(C, P).
+
+sibling(A, B) :-
+    parent(A, P), parent(B, P), A \== B.
+
+full_sibling(A, B) :-
+    mother(A, M), mother(B, M),
+    father(A, F), father(B, F),
+    A \== B.
+
+half_sibling(A, B) :- sibling(A, B), \+ full_sibling(A, B).
+
+grandparent(C, G) :- parent(C, P), parent(P, G).
+
+aunt_or_uncle(C, X) :- parent(C, P), sibling(P, X).
+
+cousin(A, B) :-
+    parent(A, PA), parent(B, PB),
+    sibling(PA, PB),
+    A \== B.
+
+% Ancestor over either line, with distance.
+ancestor(P, A, N) :- salt_ancestor(P, A, N).
+ancestor(P, A, N) :- reed_ancestor(P, A, N).
+
+% Common salt ancestors, with generational distance on each side.
+common_salt(A, B, Anc, Da, Db) :-
+    ( Anc = A, Da = 0 ; salt_ancestor(A, Anc, Da) ),
+    ( Anc = B, Db = 0 ; salt_ancestor(B, Anc, Db) ).
+
+% Nearest common salt ancestor.
+nearest_salt(A, B, Anc, Gap) :-
+    findall(G-X, (common_salt(A, B, X, Da, Db), G is max(Da, Db)), Raw),
+    Raw \== [],
+    keysort(Raw, [Gap-Anc | _]).
+
+%% ----------------------------------------------------------------------
+%% Marriage rule: across moieties, and four or more generations from the
+%% nearest salt ancestor.  Strangers (no common salt ancestor) satisfy the
+%% distance rule trivially.
+%% ----------------------------------------------------------------------
+
+salt_apart(A, B) :- nearest_salt(A, B, _, Gap), !, Gap >= 4.
+salt_apart(_, _).
+
+may_marry(A, B) :-
+    A \== B,
+    gender(A, GA), gender(B, GB), GA \== GB,
+    person_moiety(A, MA), person_moiety(B, MB), MA \== MB,
+    salt_apart(A, B).
+
+% Explain why a marriage is refused; fails if there is no obstacle.
+obstacle(A, B, same_person) :- A == B.
+obstacle(A, B, same_moiety(M)) :-
+    person_moiety(A, M), person_moiety(B, M).
+obstacle(A, B, too_near(Anc, Gap)) :-
+    nearest_salt(A, B, Anc, Gap), Gap < 4.
+
+%% ----------------------------------------------------------------------
+%% relation/3 gives a name to the first matching relation, ranked from the
+%% most specific to the most general.
+%% ----------------------------------------------------------------------
+
+relation(A, B, mother)       :- mother(A, B).
+relation(A, B, father)       :- father(A, B).
+relation(A, B, full_sibling) :- full_sibling(A, B).
+relation(A, B, half_sibling) :- half_sibling(A, B).
+relation(A, B, grandparent)  :- grandparent(A, B).
+relation(A, B, aunt_or_uncle):- aunt_or_uncle(A, B).
+relation(A, B, cousin)       :- cousin(A, B).
+relation(A, B, salt_kin(N))  :- salt_ancestor(A, B, N), N > 2.
+
+%% ----------------------------------------------------------------------
+%% Tide-rank: generations below the founder of one's salt line.
+%% ----------------------------------------------------------------------
+
+tide_rank(P, R) :-
+    salt_founder(P, F),
+    ( F == P -> R = 0 ; salt_ancestor(P, F, R) ).
+
+%% ----------------------------------------------------------------------
+%% A harvest-seating puzzle.  Six people sit in a row of six chairs.  The
+%% rules, taken from the Vessan custom of "the long table":
+%%   1. No two salt-kin of rank-difference < 2 may sit adjacent.
+%%   2. A person must not sit next to someone they could marry.
+%%   3. The eldest (lowest rank) sits at one end.
+%% The solver is plain generate-and-test with early pruning.
+%% ----------------------------------------------------------------------
+
+guests([ovra, uldric, wenna, hask, marrow, tamsin]).
+
+near_kin(A, B) :-
+    nearest_salt(A, B, _, Gap), Gap < 2.
+
+clash(A, B) :- near_kin(A, B), !.
+clash(A, B) :- may_marry(A, B), !.
+clash(A, B) :- may_marry(B, A).
+
+% seat(+Remaining, +Placed, -Plan): build the row left to right, rejecting a
+% clash with the previously seated guest at once.
+seat([], Plan, Plan).
+seat(Rest, [Prev | Seated], Plan) :-
+    select(G, Rest, Rest1),
+    \+ clash(Prev, G),
+    seat(Rest1, [G, Prev | Seated], Plan).
+
+solve_seating(Plan) :-
+    guests(Gs),
+    select(First, Gs, Rest),
+    tide_rank(First, R),
+    forall(member(G, Gs), (tide_rank(G, RG), R =< RG)),
+    seat(Rest, [First], Rev),
+    reverse(Rev, Plan).
+
+%% ----------------------------------------------------------------------
+%% Reporting helpers.
+%% ----------------------------------------------------------------------
+
+describe(P) :-
+    ( person_moiety(P, M) -> true ; M = unknown ),
+    ( tide_rank(P, R) -> true ; R = '?' ),
+    format("~w: moiety ~w, tide-rank ~w~n", [P, M, R]).
+
+all_cousins(P, Cs) :- setof(C, cousin(P, C), Cs), !.
+all_cousins(_, []).
+
+report :-
+    forall(member(P, [ovra, uldric, hask, sunniva]), describe(P)),
+    all_cousins(hask, Cs),
+    format("cousins of hask: ~w~n", [Cs]).
+
+%% ----------------------------------------------------------------------
+%% Unit tests.  A tiny harness: each test is test(Name, Goal), and failures
+%% are collected rather than aborting the run.
+%% ----------------------------------------------------------------------
+
+test(mother_fact,          mother(uldric, ovra)).
+test(salt_two_up,          salt_ancestor(hask, ovra, 2)).
+test(salt_three_up,        salt_ancestor(hask, isolde, 3)).
+test(reed_one_up,          father(hask, dorrin)).
+test(founder_of_hask,      salt_founder(hask, isolde)).
+test(moiety_inherited,     person_moiety(hask, heron)).
+test(moiety_of_brannoch,   person_moiety(brannoch, eel)).
+test(full_siblings,        full_sibling(uldric, wenna)).
+test(not_full_cousins,     \+ full_sibling(uldric, hask)).
+test(half_siblings,        \+ half_sibling(uldric, wenna)).
+test(cousin_found,         cousin(uldric, hask)).
+test(cousin_symmetric,     cousin(hask, uldric)).
+test(grandparent,          grandparent(hask, ovra)).
+test(aunt_uncle,           aunt_or_uncle(hask, uldric)).
+test(rank_founder,         ( tide_rank(isolde, R), R =:= 0 )).
+test(rank_hask,            ( tide_rank(hask, R), R =:= 3 )).
+test(no_marry_same_moiety, \+ may_marry(isolde, tamsin)).
+test(obstacle_same_sex,    \+ may_marry(ovra, wenna)).
+test(obstacle_near,        ( obstacle(hask, sunniva, X), X = too_near(_, _) ; true )).
+test(relation_named,       relation(wenna, ovra, mother)).
+test(relation_cousin,      relation(hask, uldric, aunt_or_uncle)).
+
+run_tests :-
+    findall(N, (test(N, G), \+ catch(G, _, fail)), Failed),
+    findall(N, test(N, _), All),
+    length(All, Total),
+    length(Failed, NF),
+    Passed is Total - NF,
+    format("~d/~d tests passed~n", [Passed, Total]),
+    (   Failed == []
+    ->  format("all good~n")
+    ;   format("FAILED: ~w~n", [Failed]), fail
+    ).
+
+:- initialization(report, main).

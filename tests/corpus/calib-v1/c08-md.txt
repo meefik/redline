@@ -1,0 +1,224 @@
+# pebblequeue
+
+[![build](https://ci.pebblequeue.example/badge/main.svg)](https://ci.pebblequeue.example/main)
+[![license: BSD-2](https://img.shields.io/badge/license-BSD--2-blue.svg)](LICENSE)
+
+A tiny, embeddable job queue for Python programs that already have a SQLite file
+and do not want to run a broker. pebblequeue stores jobs in a table, hands them
+to worker threads or processes, and gives you retries, delays, priorities and
+visibility into what is running, in about 900 lines of code with no dependencies
+beyond the standard library.
+
+It is built for the cases where Redis or RabbitMQ feel like too much: a
+desktop tool that needs to process files in the background, a hobby web app, a
+cron replacement for a single server, or a test suite that wants a real queue.
+It is not built for thousands of jobs per second or for several machines
+sharing one queue. If you need either, use a networked broker.
+
+## Contents
+
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Concepts](#concepts)
+- [Usage guide](#usage-guide)
+- [Configuration](#configuration)
+- [Command line](#command-line)
+- [Guarantees and limits](#guarantees-and-limits)
+- [Contributing](#contributing)
+
+## Install
+
+```bash
+pip install pebblequeue
+```
+
+pebblequeue supports Python 3.10 and later and needs SQLite 3.35 or newer, which
+ships with every current Python build for Linux, macOS and Windows. You can
+check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
+
+## Quick start
+
+```python
+from pebblequeue import Queue
+
+queue = Queue("jobs.db")
+
+
+@queue.task(retries=3, backoff=5.0)
+def resize_image(path: str, width: int) -> str:
+    # A real implementation would call an imaging library.
+    return f"{path}@{width}px"
+
+
+# Producer side: enqueue and forget.
+job = resize_image.delay("photos/harbour.jpg", width=640)
+print(job.id, job.status)  # 17 queued
+
+# Consumer side: run this in another process or thread.
+queue.work(threads=2)
+```
+
+`delay` returns immediately after writing a row. `work` blocks, polling for
+jobs, until you interrupt it with Ctrl-C, at which point it finishes the jobs
+that are in flight and exits cleanly.
+
+## Concepts
+
+**Task.** A Python function registered with `@queue.task`. Its arguments must be
+JSON-serialisable, because they are stored in the database.
+
+**Job.** One scheduled call of a task. A job has an id, a status, the
+arguments, a priority, the time it becomes runnable and an attempt counter.
+
+**Worker.** A thread or process that claims jobs and runs them. Many workers can
+share one database file; a claim is a single atomic `UPDATE`, so two workers
+never run the same job.
+
+**Status.** Every job is in exactly one of these states.
+
+| Status     | Meaning                                                      |
+|------------|--------------------------------------------------------------|
+| `queued`   | Waiting for its `run_at` time and a free worker.             |
+| `running`  | Claimed by a worker, with a heartbeat.                       |
+| `done`     | Finished without raising an exception.                       |
+| `failed`   | Exhausted its retries.                                       |
+| `cancelled`| Removed by a caller before it ran.                           |
+
+## Usage guide
+
+### Delays and schedules
+
+```python
+from datetime import timedelta
+
+resize_image.delay("a.jpg", width=320, run_in=timedelta(minutes=10))
+resize_image.delay("b.jpg", width=320, priority=9)
+```
+
+A larger `priority` runs first; the default is 5. Among equal priorities, the
+job with the earliest `run_at` goes first.
+
+For recurring work, register a schedule once and pebblequeue will insert the
+next job each time one is claimed:
+
+```python
+queue.every(timedelta(hours=1), cleanup_tmp, args={"older_than_days": 7})
+```
+
+### Results
+
+A task's return value is stored as JSON next to the job and can be read back:
+
+```python
+job = queue.get(17)
+if job.status == "done":
+    print(job.result)
+```
+
+Results are kept for seven days by default and then deleted by the periodic
+vacuum. Change that with `result_ttl` below.
+
+### Retries
+
+When a task raises an exception, the job returns to `queued` with a new
+`run_at` of `now + backoff * 2 ** attempt`, plus up to ten percent random
+jitter. After `retries` extra attempts it becomes `failed` and the last
+traceback is stored. You can inspect it:
+
+```python
+for job in queue.jobs(status="failed", limit=10):
+    print(job.id, job.error.splitlines()[-1])
+```
+
+To stop retrying a job that cannot succeed, raise `pebblequeue.Abandon`:
+
+```python
+from pebblequeue import Abandon
+
+@queue.task(retries=5)
+def fetch_report(url: str) -> bytes:
+    response = download(url)
+    if response.status == 404:
+        raise Abandon("report no longer exists")
+    return response.body
+```
+
+### Cancelling
+
+```python
+queue.cancel(17)  # returns True if the job had not started
+```
+
+A job that is already running is never interrupted. Tasks that run long should
+check `pebblequeue.current_job().cancel_requested` between steps.
+
+### Testing
+
+Pass `":memory:"` as the path and call `queue.run_pending()` to execute every
+runnable job in the current thread. It is deterministic and needs no sleeping:
+
+```python
+def test_resize():
+    q = Queue(":memory:")
+    # ... register tasks ...
+    job = resize_image.delay("x.jpg", width=10)
+    q.run_pending()
+    assert q.get(job.id).result == "x.jpg@10px"
+```
+
+## Configuration
+
+All options are keyword arguments to `Queue(...)`.
+
+| Option            | Default | Description                                              |
+|-------------------|---------|----------------------------------------------------------|
+| `poll_interval`   | `0.5`   | Seconds between database polls when idle.                |
+| `heartbeat`       | `10.0`  | How often a worker refreshes its running jobs.          |
+| `lease_timeout`   | `60.0`  | A running job with no heartbeat for this long is requeued.|
+| `result_ttl`      | `604800`| Seconds to keep finished jobs.                           |
+| `busy_timeout_ms` | `5000`  | Passed to SQLite when the file is locked.                |
+| `journal_mode`    | `"WAL"` | Use `"DELETE"` on network file systems.                  |
+
+## Command line
+
+```bash
+pebblequeue work jobs.db --threads 4 --import myapp.tasks
+pebblequeue stats jobs.db
+pebblequeue retry-failed jobs.db --task resize_image
+pebblequeue purge jobs.db --older-than 30d
+```
+
+`stats` prints a table of counts per status and the age of the oldest queued
+job, which is the figure to alert on if you monitor the queue.
+
+## Guarantees and limits
+
+- Each job is delivered **at least once**. A worker that dies mid-task loses its
+  lease after `lease_timeout` seconds and the job runs again, so tasks should be
+  idempotent.
+- Jobs of equal priority start in the order of their `run_at` times, but a
+  retry or a slow worker can make completion order differ.
+- SQLite allows one writer at a time. Expect comfortable throughput of a few
+  hundred jobs per second on a laptop SSD, and less on spinning disks.
+- Do not place the database on a network share that does not implement file
+  locking correctly; corruption is possible.
+- Arguments larger than about a megabyte work but are a sign that you should
+  store the data elsewhere and enqueue a reference.
+
+## Contributing
+
+Bug reports with a short reproduction are the most useful contribution. To work
+on the code:
+
+```bash
+git clone https://git.pebblequeue.example/pebblequeue.git
+cd pebblequeue
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[test]"
+pytest -q
+```
+
+Please keep patches small, add a test with every bug fix, and run `ruff check`
+before sending them. Changes to the database schema need a migration in
+`pebblequeue/migrations/` and a note in the changelog. By contributing you agree
+that your work is released under the BSD two-clause licence.

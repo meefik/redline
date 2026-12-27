@@ -1,0 +1,143 @@
+# RFC 0042: A Per-Connection Credit Scheme for the `mooring` Message Bus
+
+**Status:** proposed
+**Authors:** Linnea Strand, Abdul-Karim Oyelaran
+**Created:** 3 February
+**Supersedes:** none
+**Discussion:** the `#mooring-rfc` channel, and the review thread on the design repository
+
+## Summary
+
+This RFC proposes replacing `mooring`'s global in-flight message limit with a **per-connection credit scheme**. Each consumer connection is granted a number of credits by the broker; each message delivered consumes one credit, and the consumer returns credits by acknowledging messages. The broker never sends more messages to a connection than it holds credits for. The change removes head-of-line blocking between slow and fast consumers and makes memory use on the broker predictable.
+
+## Motivation
+
+Today the broker tracks a single counter, `max_inflight`, which defaults to 50,000. When the counter reaches the limit, the broker stops delivering to *every* consumer until some messages are acknowledged. This has three well-documented problems.
+
+1. **One slow consumer stalls everyone.** A consumer that hangs while holding 20,000 unacknowledged messages leaves only 30,000 for everybody else. In two production incidents last year, a single stuck consumer reduced cluster throughput by 80 percent.
+2. **Unfair allocation.** Consumers that acknowledge quickly cannot use capacity that a slow consumer is hoarding.
+3. **Unpredictable memory.** In-flight messages are held in memory until acknowledged, so a broker's worst-case memory is the global limit times the maximum message size, which for the default of 50,000 and the 1 MiB maximum is about 48 GiB. Operators set limits conservatively as a result, which in turn lowers throughput.
+
+## Detailed design
+
+### Terminology
+
+| Term | Definition |
+|---|---|
+| Credit | Permission to deliver one message to one connection |
+| Window | The maximum number of credits a connection may hold at once |
+| Grant | A frame from broker to consumer announcing newly available credits |
+| Return | A frame from consumer to broker, implicit in an acknowledgement |
+
+### Protocol changes
+
+A new capability flag, `credit-v1`, is negotiated during the handshake. A client that does not advertise it is served by the old global-limit path, so existing clients keep working.
+
+On subscribing with credits enabled, a consumer sends its desired initial window:
+
+```json
+{
+  "op": "subscribe",
+  "queue": "orders.created",
+  "credit": { "initial": 256, "max": 1024 }
+}
+```
+
+The broker responds with the window it actually grants, which may be lower:
+
+```json
+{
+  "op": "subscribed",
+  "queue": "orders.created",
+  "credit": { "granted": 128, "max": 512 }
+}
+```
+
+The broker's own cap on `max` is a server setting, `consumer.credit.max_window`, so an operator can bound how much memory any connection may pin.
+
+### Delivery rule
+
+For each connection, the broker keeps `credits_available`. Delivery proceeds as follows:
+
+1. If `credits_available > 0` and a message is ready on a subscribed queue, deliver it and decrement `credits_available`.
+2. If `credits_available == 0`, deliver nothing to this connection. Other connections are unaffected.
+3. On acknowledgement of *n* messages, increase `credits_available` by *n*, up to the current window.
+
+A consumer that wants to change its window sends a `credit.set` frame. Shrinking takes effect as acknowledgements arrive; the broker never revokes credits for messages already in flight.
+
+### Auto-tuning
+
+Fixed windows are hard to choose. We propose an optional adaptive mode. In adaptive mode, the broker measures each connection's **acknowledgement latency** (the time from delivery to acknowledgement) with an exponentially weighted average, and sets the window to approximately:
+
+```text
+window = clamp(rate * latency * headroom, min_window, max_window)
+```
+
+where `rate` is the connection's recent acknowledgement rate in messages per second and `headroom` defaults to 2.0. Intuitively, the window is the number of messages that the consumer can process in about two round trips, so the pipe stays full without hoarding. The window is recomputed once per second and changes by at most 25 percent per step, to avoid oscillation.
+
+### Memory accounting
+
+Because every delivered message holds a credit, the broker's worst-case in-flight memory becomes
+
+```text
+sum over connections of (window * max_message_size)
+```
+
+which operators can compute from configuration alone. The broker also tracks a per-connection byte budget, `consumer.credit.max_bytes`, and withholds credits when the bytes in flight would exceed it, regardless of the message count. This protects against a few very large messages.
+
+### Implementation sketch
+
+```go
+// deliverable reports how many messages may be sent to c right now.
+func (c *Conn) deliverable(ready int) int {
+	n := min(ready, c.credits)
+	if c.bytesInFlight >= c.maxBytes {
+		return 0
+	}
+	return n
+}
+
+// onAck is called when the consumer acknowledges n messages totalling b bytes.
+func (c *Conn) onAck(n int, b int64) {
+	c.credits = min(c.credits+n, c.window)
+	c.bytesInFlight -= b
+	c.ackEWMA.observe(time.Since(c.lastDeliver[n-1]))
+}
+```
+
+## Compatibility
+
+- Clients without `credit-v1` are unchanged. The global limit still applies to them, but it is now computed only from legacy connections.
+- The default for new deployments is credits enabled with an initial window of 128 and adaptive mode off.
+- A rolling upgrade is safe: brokers at the new version and the old version can share a cluster, because the capability is negotiated per connection.
+
+## Drawbacks
+
+- More state per connection, though only a handful of integers.
+- Window selection adds a configuration surface. We believe the defaults are good, but defaults are always wrong for somebody.
+- Adaptive mode introduces a feedback loop. A bad implementation could oscillate; hence the 25 percent step cap and the damping of the latency average.
+
+## Alternatives
+
+**Raise `max_inflight` and add more memory.** Treats the symptom. The stall remains, and cost grows.
+
+**Per-queue limits instead of per-connection.** Helps when queues have different characteristics, but does not help with two consumers of the same queue where one is stuck.
+
+**Prefetch as in other brokers.** A fixed prefetch count is a credit scheme with no adaptation and no byte budget. Our proposal is a superset.
+
+## Rollout plan
+
+1. Land the protocol and broker changes behind a feature flag, off by default (release 5.3).
+2. Enable `credit-v1` in the Go and Java client libraries, advertised but not used unless configured (5.3).
+3. Run the adaptive mode in shadow: compute the window it would choose and log it, without applying it (5.4).
+4. Make credits the default for new subscriptions (5.5), and deprecate the global limit in the documentation.
+
+## Unresolved questions
+
+1. Should a consumer with zero credits count as idle for the purposes of the heartbeat timeout? We lean toward no; heartbeats are independent.
+2. Should credits be returned on negative acknowledgement (reject) as well as on positive? We propose yes, immediately, so a failing consumer does not slowly starve itself.
+3. Is a 25 percent step cap too slow for bursty workloads? Shadow mode should give us data.
+
+## Appendix: expected effect on the two incidents
+
+Replaying the traces from last year's stuck-consumer incidents against a prototype, with a window of 256 per connection, the stuck consumer pinned 256 messages instead of 20,000, and the throughput of the other consumers dropped by under 2 percent instead of 80. The prototype's per-connection overhead measured 96 bytes, and the CPU cost of credit accounting was below the noise of the benchmark.

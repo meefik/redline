@@ -1,0 +1,163 @@
+# Recipe as Documentation: Slow-Roasted Tomato and White Bean Stew
+
+**Version:** 2.3
+**Maintainer:** the Sunday cooking rota
+**Serves:** 4 as a main, 6 as a side
+**Active time:** 25 minutes
+**Total time:** 2 hours 15 minutes
+**Dietary tags:** vegetarian, easily vegan, gluten-free if the bread is skipped
+
+## Overview
+
+This stew turns a handful of cheap inputs (canned beans, tomatoes, garlic and olive oil) into something that tastes as though it had a long and eventful history. The tomatoes are roasted first, which concentrates their sugar and gives the dish a jammy depth that a quick simmer cannot reach. Everything else is added in stages, so the whole thing is nearly impossible to ruin.
+
+It is intended to be made once, then reheated several times, getting better on each pass. Treat it like a long-lived service: stable, boring in the best way, and improved by a small number of careful changes.
+
+## Requirements
+
+### Equipment
+
+| Tool | Notes |
+|---|---|
+| Large roasting tray | At least 30 x 40 cm, with low sides |
+| Heavy casserole or deep sauté pan with lid | About 3 litres |
+| Wooden spoon | Anything but metal if the pan is non-stick |
+| Sharp knife and board | For garlic, onion and herbs |
+| Fine grater or zester | For lemon zest, optional |
+
+### Ingredients
+
+- 1 kg ripe tomatoes, halved (plum tomatoes are best; large ones should be quartered)
+- 8 cloves of garlic, 5 left whole in their skins and 3 sliced thin
+- 5 tablespoons olive oil, divided
+- 1 teaspoon fine salt, plus more to taste
+- 1 large onion, finely diced
+- 2 sticks of celery, finely diced
+- 1 teaspoon smoked paprika
+- 1/2 teaspoon dried chilli flakes (adjust to taste)
+- 2 tins (400 g each) white beans, drained and rinsed
+- 400 ml vegetable stock, hot
+- 1 sprig rosemary or 4 sprigs thyme
+- 1 bay leaf
+- 1 teaspoon sugar, only if the tomatoes are sharp
+- A large handful of chopped parsley, to finish
+- Juice and zest of half a lemon, to finish
+- Good bread, to serve
+
+## Procedure
+
+### Step 1: Pre-heat and prepare
+
+Heat the oven to 180 degrees Celsius (160 fan). Line the tray with baking parchment if you dislike scrubbing. Check that nothing is stored in the oven that should not be, because this is a common cause of smoke.
+
+### Step 2: Roast the tomatoes
+
+1. Arrange the tomato halves on the tray, cut side up, in one layer.
+2. Tuck the 5 whole garlic cloves between them.
+3. Drizzle with 3 tablespoons of oil and sprinkle with the salt.
+4. Roast for 50 to 60 minutes, until the edges blacken slightly and the juices have thickened into a syrup.
+
+*Expected output:* wrinkled, collapsed tomatoes with dark patches, a sticky bottom to the tray and a smell that makes everyone in the house walk into the kitchen.
+
+> **Do not** skip the dark patches. A pale tomato tastes of nothing; a lightly charred one tastes of a summer you remember.
+
+### Step 3: Build the base
+
+While the tomatoes roast, set the casserole on a medium heat.
+
+```text
+pan   : medium heat
+oil   : 2 tablespoons
+add   : onion, celery, pinch of salt
+cook  : 8 to 10 minutes, stirring now and then
+goal  : soft and translucent, no colour
+```
+
+Then add the sliced garlic, paprika and chilli. Stir for 40 seconds, no longer, because garlic turns bitter if it fries too hard. Add the herbs and bay leaf.
+
+### Step 4: Combine
+
+1. Squeeze the roasted garlic out of its skins directly into the pan. It should come out like soft butter.
+2. Scrape in the roasted tomatoes and all their juices. Use a splash of the hot stock to dislodge the sticky bits from the tray, and pour that in too. This is where much of the flavour lives.
+3. Add the beans and the rest of the stock.
+4. Bring to a gentle simmer, partly cover and cook for 25 minutes.
+
+Taste after 15 minutes. If the stew is sharp, stir in the sugar. If it is flat, add salt, a little at a time, and wait a minute between additions.
+
+### Step 5: Finish
+
+Remove the bay leaf and the woody herb stems. Mash a few spoonfuls of beans against the side of the pan to thicken the stew. Stir in the lemon juice and parsley. Add a thread of raw olive oil on top of each bowl.
+
+## Troubleshooting
+
+| Symptom | Probable cause | Fix |
+|---|---|---|
+| Stew is thin and watery | Tomatoes were not roasted long enough | Simmer uncovered for 10 minutes; mash more beans |
+| Stew tastes bitter | Burnt garlic, or very dark roast | Add a pinch of sugar and a splash of cream or an extra spoon of oil |
+| Stew tastes flat | Under-salted or lacking acid | Add salt, then lemon juice |
+| Beans are mushy | Over-cooked or over-stirred | Stir less; next time add the beans later |
+| Smoke from the oven | Juices burning on the tray | Use a deeper tray; lower the oven by 10 degrees |
+
+## Variations
+
+- **With sausage:** brown 4 sliced sausages in the casserole before the onion, then continue as above.
+- **With greens:** stir in a few handfuls of chopped kale or chard in the last ten minutes.
+- **Creamier:** swirl in two tablespoons of yoghurt per bowl, or a spoon of tahini.
+- **Spicier:** increase the chilli and add a teaspoon of harissa with the garlic.
+- **Faster:** use two tins of whole peeled tomatoes instead of roasting fresh ones. The result is less sweet but ready in 40 minutes.
+
+## Storage and reheating
+
+The stew keeps in a sealed container in the fridge for four days and freezes well for three months. Reheat gently with a splash of water or stock, as the beans will have drunk part of the liquid. Add the parsley and lemon fresh, after reheating, so that the colours and perfume survive.
+
+## Scaling
+
+| Servings | Tomatoes | Beans | Stock | Roast time |
+|---|---|---|---|---|
+| 2 | 500 g | 1 tin | 200 ml | 45 min |
+| 4 | 1 kg | 2 tins | 400 ml | 55 min |
+| 8 | 2 kg (two trays) | 4 tins | 800 ml | 65 min |
+
+When doubling, use two trays rather than one crowded one; crowded tomatoes steam instead of roasting.
+
+## Changelog
+
+- **2.3:** Added lemon zest and moved parsley to the finish. Reduced simmer time from 35 to 25 minutes, since beans are already cooked.
+- **2.2:** Whole garlic is now roasted in its skin rather than sliced, which stopped the burnt-garlic complaints.
+- **2.1:** Added the sugar caveat for sharp tomatoes after the February batch.
+- **2.0:** Switched from fresh to tinned beans. Quality unchanged, time saved.
+- **1.0:** Initial version, with far too much chilli.
+
+## Acceptance test
+
+The recipe is considered to have passed when:
+
+- [ ] The kitchen smells of roasted tomatoes for at least an hour afterwards.
+- [ ] At least one person asks for the bread to be passed again.
+- [ ] Somebody scrapes the bowl with a spoon, and nobody mentions it.
+- [ ] There is enough left over for Tuesday.
+
+## Shopping list by aisle
+
+| Aisle | Items |
+|---|---|
+| Fresh produce | tomatoes, garlic, onion, celery, lemon, parsley, rosemary or thyme |
+| Tins and jars | white beans (2), vegetable stock or stock cubes |
+| Store cupboard | olive oil, smoked paprika, chilli flakes, sugar, salt, bay leaf |
+| Bakery | a good loaf |
+
+## Wine and drink pairing
+
+Nothing grand. A dry white with some acidity (a young Verdejo works), a light red served slightly cool, or a pot of strong tea. For a table of children, sparkling apple juice in the good glasses.
+
+## Notes on technique
+
+**Why roast first?** Roasting evaporates water and caramelises the sugars on the cut surface, which a simmer in a pan cannot do. Two hours of simmering fresh tomatoes will not give the same depth.
+
+**Why add salt to the onions?** Salt draws moisture out of the onion, helping it soften without browning, and seasons the base from the start rather than only at the end.
+
+**Why rinse the beans?** The liquid in a tin is starchy and sometimes metallic. Rinsing gives a cleaner flavour and lets you control the thickness yourself by mashing.
+
+**Why finish with lemon?** After a long cook, flavours merge into one note. A little acid at the end separates them again, so the stew tastes bright rather than heavy.
+
+**Why a pinch of sugar?** It does not sweeten the stew; it rounds off the sharpness of acidic tomatoes, the way a small weight steadies a wobbling table.

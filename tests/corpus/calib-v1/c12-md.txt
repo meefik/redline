@@ -1,0 +1,165 @@
+# Confidence Intervals Without the Mystery: A Working Tutorial
+
+This tutorial is for people who can compute a mean and a standard deviation
+but have never quite trusted what a confidence interval is telling them. We
+build up from a single simulated experiment, keep the code short, and end
+with a checklist you can paste into your own analysis notes.
+
+**Prerequisites:** basic Python, `numpy`, and the willingness to run things
+many times.
+
+## 1. The question a confidence interval answers
+
+Suppose a bakery owner records the weight of 40 loaves from one oven and
+gets a sample mean of 812 g. The true long-run mean weight of that oven's
+loaves is unknown. A 95 percent confidence interval gives a range, say
+801 g to 823 g, produced by a procedure with a specific guarantee:
+
+> If we repeated the whole experiment many times and built an interval each
+> time with this procedure, about 95 percent of those intervals would contain
+> the true mean.
+
+The guarantee is about the procedure, not about any single interval. The
+interval you hold either contains the truth or it does not; you do not know
+which. People often say "there is a 95 percent chance the true value is in
+this range". That sentence is a Bayesian statement and is not what the
+frequentist procedure delivers. The difference matters less in practice than
+in arguments, but it is worth knowing which one you are claiming.
+
+## 2. Checking the guarantee by simulation
+
+Rather than take the theory on trust, we test it. We invent a world where we
+know the truth, run the experiment 10,000 times, and count how often the
+interval catches it.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(2024)
+TRUE_MEAN, TRUE_SD, N = 810.0, 35.0, 40
+T_CRIT = 2.0227            # t quantile for 39 degrees of freedom, 95 percent
+
+def interval(sample):
+    m = sample.mean()
+    se = sample.std(ddof=1) / np.sqrt(len(sample))
+    return m - T_CRIT * se, m + T_CRIT * se
+
+hits = 0
+trials = 10_000
+for _ in range(trials):
+    lo, hi = interval(rng.normal(TRUE_MEAN, TRUE_SD, N))
+    hits += lo <= TRUE_MEAN <= hi
+
+print(f"coverage: {hits / trials:.3f}")
+```
+
+A typical run prints a number between 0.945 and 0.955. That is the guarantee
+in action.
+
+### 2.1 What if the data are not normal?
+
+Bread weights are close to normal. Waiting times are not. Swap the
+generator for an exponential with the same mean and the coverage changes:
+
+| Sample size | Coverage, normal data | Coverage, exponential data |
+|-------------|-----------------------|----------------------------|
+| 10          | 0.950                 | 0.909                      |
+| 40          | 0.950                 | 0.938                      |
+| 200         | 0.950                 | 0.948                      |
+
+The t interval is not magic. It leans on the central limit theorem, which
+works well for the sample mean but needs enough observations when the
+distribution is skewed. These figures come from the same loop as above with
+10,000 trials per cell.
+
+## 3. The width of an interval
+
+Three things set how wide the interval is.
+
+1. **Spread of the data.** Double the standard deviation, double the width.
+2. **Sample size.** Width shrinks like one over the square root of N. To halve
+   the width you need four times the data.
+3. **Confidence level.** Asking for 99 percent instead of 95 percent widens
+   the interval by about 30 percent.
+
+A quick planning formula for the half-width `h` of a mean's interval, when
+you can guess the standard deviation `s`:
+
+```
+N ≈ (z * s / h)^2        with z = 1.96 for 95 percent
+```
+
+For the bakery, if we want a half-width of 5 g and believe `s` is near 35 g,
+then N is about (1.96 × 35 / 5)², which is 188 loaves. Our 40 loaves gave
+a half-width near 11 g, so the owner was right to feel unsure.
+
+## 4. The bootstrap, for when there is no neat formula
+
+For a median, a ratio, or a trimmed mean, the textbook formula may not exist
+or may be hard to trust. The bootstrap resamples your own data with
+replacement and treats the spread of the recomputed statistic as the
+uncertainty.
+
+```python
+def bootstrap_ci(sample, stat=np.median, reps=5000, level=0.95, seed=0):
+    rng = np.random.default_rng(seed)
+    n = len(sample)
+    draws = np.array([stat(rng.choice(sample, size=n, replace=True))
+                      for _ in range(reps)])
+    tail = (1 - level) / 2
+    return np.quantile(draws, [tail, 1 - tail])
+```
+
+This is the *percentile* bootstrap. It is simple and usually fine, but it can
+undercover for small samples and for statistics near a boundary. When the
+stakes are higher, look at the bias-corrected and accelerated variant in
+your statistics library of choice, and check its coverage by simulation as in
+Section 2.
+
+## 5. Common misreadings
+
+- **"The interval contains 95 percent of the data."** No. That is a
+  *prediction* or *tolerance* interval, which is much wider. The confidence
+  interval concerns only the mean (or other parameter).
+- **"Two overlapping intervals mean no difference."** Not exactly. Two 95
+  percent intervals can overlap and the difference between the means can
+  still be significant. Build an interval for the difference directly.
+- **"A narrow interval means the result is correct."** It means the estimate
+  is precise. A biased measurement can be precisely wrong.
+- **"If zero is inside the interval, the effect does not exist."** It means
+  the data are compatible with no effect, along with many other values.
+  Report the whole range and say what its ends would mean in practice.
+
+## 6. A worked comparison
+
+Two ovens, 40 loaves each. Oven A averaged 812 g with standard deviation
+34 g. Oven B averaged 797 g with standard deviation 38 g. The difference is
+15 g. The standard error of the difference is
+
+```
+sqrt(34^2/40 + 38^2/40) = sqrt(28.9 + 36.1) = sqrt(65.0) ≈ 8.06
+```
+
+and the 95 percent interval, using about 77 degrees of freedom (t ≈ 1.99),
+is 15 ± 16.0, or roughly −1.0 g to 31.0 g.
+
+The interval just reaches below zero. The honest summary is "oven A may
+produce heavier loaves, by anything from a negligible amount to about 31 g;
+the data cannot rule out no difference." Whether 31 g matters depends on the
+cost of dough, not on a p-value.
+
+## 7. Checklist for your own analysis
+
+- [ ] State what the interval is for (which parameter, which population).
+- [ ] Say the confidence level and the method (t, bootstrap, other).
+- [ ] Check the assumptions the method needs, or check coverage by simulation.
+- [ ] Report the interval next to the estimate and the sample size.
+- [ ] Translate the endpoints into the units people care about.
+- [ ] Do not choose the level after seeing whether it excludes zero.
+
+## Further practice
+
+Change `N`, the distribution and the level in the simulation of Section 2,
+and write down the coverage you observe before running it. The gap between
+your prediction and the result is the fastest way to build a feel for what
+these intervals promise.

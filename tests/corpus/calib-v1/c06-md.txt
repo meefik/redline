@@ -1,0 +1,254 @@
+# Tidewater Parcels REST API, Version 2
+
+This document describes the public REST interface of Tidewater Parcels, a
+shipment-tracking service for small freight carriers. It covers authentication,
+resources, pagination, error handling and the limits we enforce. The examples
+use `curl` and a fictional sandbox host, `sandbox.tidewater.example`.
+
+> Version 1 stays available until 30 June. See [Migrating from v1](#migrating-from-v1)
+> for the list of renamed fields.
+
+## Contents
+
+1. Conventions
+2. Authentication
+3. Shipments
+4. Tracking events
+5. Pagination and filtering
+6. Errors
+7. Rate limits
+8. Migrating from v1
+
+## 1. Conventions
+
+All requests and responses use JSON encoded as UTF-8. Timestamps are RFC 3339
+strings in UTC, for example `2026-03-14T09:26:53Z`. Money is expressed as an
+integer number of minor units together with a three-letter currency code, so
+twelve euros and fifty cents is `{"amount": 1250, "currency": "EUR"}`. Weights
+are in grams and lengths are in millimetres. We never use floating point
+numbers for money.
+
+Resource identifiers are opaque strings with a short prefix that tells you the
+kind of object: `shp_` for shipments, `evt_` for events, `ctr_` for carriers and
+`key_` for API keys. Do not parse the remainder; its structure can change
+without notice.
+
+The base URL is `https://api.tidewater.example/v2`. Every path below is relative
+to it.
+
+## 2. Authentication
+
+Send an API key as a bearer token:
+
+```bash
+curl https://sandbox.tidewater.example/v2/shipments \
+  -H "Authorization: Bearer key_live_5f3a9c7e2b"
+```
+
+Keys come in two flavours.
+
+| Prefix      | Purpose                         | Can write? | Where to use it          |
+|-------------|---------------------------------|------------|--------------------------|
+| `key_live_` | Production traffic              | Yes        | Servers only             |
+| `key_read_` | Dashboards and public trackers  | No         | Servers and browsers     |
+| `key_test_` | Sandbox host, fake carriers     | Yes        | Anywhere, it is harmless |
+
+A missing or malformed key returns `401`. A valid key that lacks the right to
+perform the action returns `403`. Rotate keys from the console; a rotated key
+keeps working for 24 hours so you can deploy without downtime.
+
+## 3. Shipments
+
+A shipment is one physical consignment moving between two addresses. It owns a
+list of tracking events and a current `status`.
+
+### Create a shipment
+
+`POST /shipments`
+
+| Field             | Type    | Required | Notes                                           |
+|-------------------|---------|----------|-------------------------------------------------|
+| `carrier_id`      | string  | yes      | A `ctr_` identifier from `GET /carriers`.       |
+| `reference`       | string  | no       | Your own order number, up to 64 characters.     |
+| `origin`          | object  | yes      | An address, see below.                          |
+| `destination`     | object  | yes      | An address, see below.                          |
+| `weight_g`        | integer | yes      | Between 1 and 70,000.                           |
+| `declared_value`  | object  | no       | Money; used for insurance quotes.               |
+| `service_level`   | string  | no       | `economy`, `standard` or `express`.             |
+
+An address has `name`, `line1`, optional `line2`, `city`, `region`,
+`postal_code` and a two-letter `country`.
+
+```bash
+curl -X POST https://sandbox.tidewater.example/v2/shipments \
+  -H "Authorization: Bearer key_test_81d0ac44f9" \
+  -H "Idempotency-Key: 7d6c2a1e-3b40-4a5f-9c0e-2f11d7a8b9c3" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "carrier_id": "ctr_larkspur",
+    "reference": "ORD-20417",
+    "origin": {
+      "name": "Halvorsen Bindery",
+      "line1": "14 Quay Lane",
+      "city": "Kirkwall",
+      "region": "Orkney",
+      "postal_code": "KW15 1AB",
+      "country": "GB"
+    },
+    "destination": {
+      "name": "Ines Carvalho",
+      "line1": "Rua das Flores 88",
+      "city": "Porto",
+      "region": "Porto",
+      "postal_code": "4050-262",
+      "country": "PT"
+    },
+    "weight_g": 2350,
+    "service_level": "standard"
+  }'
+```
+
+A successful call returns `201 Created`:
+
+```json
+{
+  "id": "shp_01hs7k3n9v",
+  "status": "label_pending",
+  "carrier_id": "ctr_larkspur",
+  "reference": "ORD-20417",
+  "created_at": "2026-03-14T09:26:53Z",
+  "estimated_delivery": "2026-03-19",
+  "label_url": null
+}
+```
+
+Creation is idempotent when you send an `Idempotency-Key` header. Repeating the
+request with the same key and the same body within 48 hours returns the original
+response with the header `Idempotent-Replay: true`. Reusing a key with a
+different body returns `422` with the error code `idempotency_conflict`.
+
+### Retrieve and update
+
+`GET /shipments/{id}` returns the object shown above plus `origin`,
+`destination` and `weight_g`. `PATCH /shipments/{id}` accepts `reference` and
+`destination` while the status is `label_pending` or `ready`; after pickup only
+`reference` may change.
+
+### Cancel
+
+`POST /shipments/{id}/cancel` cancels a shipment that has not been picked up. It
+returns `409` with code `already_in_transit` otherwise. Cancelling twice is not
+an error: the second call returns the same body as the first.
+
+### Status values
+
+| Status           | Meaning                                              |
+|------------------|------------------------------------------------------|
+| `label_pending`  | The carrier has not yet issued a label.              |
+| `ready`          | Label issued, waiting for pickup.                    |
+| `in_transit`     | Picked up and moving between hubs.                   |
+| `out_for_delivery` | On the final vehicle.                              |
+| `delivered`      | Handed over; a proof of delivery may be attached.    |
+| `exception`      | Something needs attention, see the latest event.     |
+| `cancelled`      | Cancelled before pickup.                             |
+
+## 4. Tracking events
+
+`GET /shipments/{id}/events` lists events newest first.
+
+```json
+{
+  "data": [
+    {
+      "id": "evt_01hs7q0b2d",
+      "type": "arrived_at_hub",
+      "occurred_at": "2026-03-16T04:12:00Z",
+      "location": { "city": "Aberdeen", "country": "GB" },
+      "detail": "Sorted for onward travel"
+    },
+    {
+      "id": "evt_01hs7p8w6x",
+      "type": "picked_up",
+      "occurred_at": "2026-03-15T15:40:31Z",
+      "location": { "city": "Kirkwall", "country": "GB" },
+      "detail": null
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+Events are append-only. Carriers sometimes report events late, so
+`occurred_at` can be earlier than the time we received the event. Sort by
+`occurred_at` if you show a timeline.
+
+## 5. Pagination and filtering
+
+List endpoints use cursor pagination. Pass `limit` (1 to 100, default 25) and,
+for later pages, the `cursor` you received. When `next_cursor` is `null` there
+are no more pages. Cursors are valid for one hour.
+
+Shipment lists accept these filters, combined with AND:
+
+- `status`: one value or a comma-separated list
+- `carrier_id`
+- `created_after` and `created_before`
+- `reference`: exact match
+
+```bash
+curl "https://sandbox.tidewater.example/v2/shipments?status=exception,in_transit&limit=50" \
+  -H "Authorization: Bearer key_read_00ab12cd34"
+```
+
+## 6. Errors
+
+Errors share one shape and an HTTP status that matches the class of failure.
+
+```json
+{
+  "error": {
+    "code": "invalid_weight",
+    "message": "weight_g must be between 1 and 70000",
+    "field": "weight_g",
+    "request_id": "req_8c41f2d0a6"
+  }
+}
+```
+
+| HTTP | Typical codes                                        | Retry?                      |
+|------|------------------------------------------------------|-----------------------------|
+| 400  | `invalid_json`, `invalid_weight`, `missing_field`    | No, fix the request         |
+| 401  | `bad_credentials`                                    | No                          |
+| 403  | `insufficient_scope`                                 | No                          |
+| 404  | `not_found`                                          | No                          |
+| 409  | `already_in_transit`, `duplicate_reference`          | No                          |
+| 422  | `idempotency_conflict`, `unsupported_route`          | No                          |
+| 429  | `rate_limited`                                       | Yes, after `Retry-After`    |
+| 5xx  | `internal`, `carrier_unavailable`                    | Yes, with backoff           |
+
+Quote the `request_id` when you contact support; it lets us find the exact
+request in our logs within seconds.
+
+## 7. Rate limits
+
+Each API key may make 20 requests per second in bursts of up to 100. Exceeding
+the limit returns `429` and a `Retry-After` header in whole seconds. The headers
+`X-RateLimit-Limit` and `X-RateLimit-Remaining` appear on every response. Batch
+endpoints cost one token for every ten items, rounded up.
+
+Recommended client behaviour: retry `429` and `5xx` responses with exponential
+backoff starting at 500 ms, doubling each time, with random jitter of up to 25
+percent, and give up after six attempts.
+
+## 8. Migrating from v1
+
+| v1 field            | v2 field          | Note                                   |
+|---------------------|-------------------|----------------------------------------|
+| `tracking_number`   | `id`              | Now carries the `shp_` prefix.         |
+| `weight_kg`         | `weight_g`        | Integer grams instead of a decimal.    |
+| `price`             | `declared_value`  | Object with `amount` and `currency`.   |
+| `state`             | `status`          | `shipped` became `in_transit`.         |
+| `page`, `per_page`  | `cursor`, `limit` | Offset pagination was removed.         |
+
+Both versions read from the same data, so a shipment created in v1 is visible in
+v2 immediately. Webhooks keep their v1 payloads until you opt in on the console.

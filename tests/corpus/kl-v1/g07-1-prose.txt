@@ -1,0 +1,168 @@
+Thread: Tessaro Vespa-Lark 175 (1966) won't hold idle after carb rebuild, I'm losing my mind [page 1 of 4]
+
+---
+
+brannoch_k wrote:
+ok so. bought this Lark off a retired ferry mechanic in Dunmore for 400 quid and a promise to send him a photo when it runs. it's the 175 twin-port, matching numbers, flaking cream paint, seat looks like a dead badger. I did the whole carb (Dellorto-clone, 22mm, the one with the brass float bowl screw that's a left-hand thread, thanks for nothing) new jets, new needle valve, cleaned every drilling with a guitar string. Starts first kick. Revs fine. Then the moment I let it settle to idle it hunts up and down like a drunk on a trampoline and dies after maybe 40 seconds. Choke on, it idles. Choke off, dies. Pilot is 1.25 turns out like the manual says. Please someone tell me I'm being thick.
+
+odd_ferdie wrote:
+Air leak. It's always an air leak. Before you touch the carb again spray a bit of brake cleaner round the inlet manifold rubber and listen. If the revs jump you've found it. Those rubbers go hard as a pub biscuit after fifty years.
+
+brannoch_k wrote:
+@odd_ferdie did that, tried carb cleaner too, nothing jumped. Rubber is brand new anyway, 14 quid from a guy in Leeds who swears it's "period correct" (it's black, the original was grey, whatever).
+
+Marguerite_Oyelaran wrote:
+Welcome to the club, we have jackets. A few things before everyone starts guessing.
+
+1. what's the crank seal situation? On the Lark the left seal (the one behind the flywheel cover) is the usual suspect on a bike that sat for decades. A tired seal sucks air into the crankcase on the intake stroke and the mixture goes lean at idle but richens with revs because the leak matters less when everything's moving fast. Choke "fixes" it because you're adding fuel to compensate.
+2. brake cleaner on the manifold doesn't test the crank seal, obviously. You'd need to spray around the flywheel side.
+3. what's the ignition? Original points or did someone electronic it?
+
+odd_ferdie wrote:
+oh here we go with the crank seal. Marguerite you say crank seal on every thread. Last month a guy had a stuck float and you said crank seal
+
+Marguerite_Oyelaran wrote:
+and I was wrong about that one and I said so. Doesn't change the fact that in my experience, 9 times out of 10, a 1960s two stroke that won't idle and responds to choke is leaking somewhere you didn't spray. Come back to me when you've owned eleven of them.
+
+brannoch_k wrote:
+points. Original, I cleaned them with a bit of emery, gap is .014. also the plug is a bit sooty, tan going to black at the tip. Could that be the problem or is that just a result?
+
+grumpy_old_nev wrote:
+Result. Tan to black at idle with choke is nothing. Stop looking at the plug, you're reading tea leaves.
+
+dolores.wick wrote:
+hiya, long time lurker, first post. my dad had a Lark and I remember him swearing at it every Sunday for two summers. he always said the trick was the little rubber washer UNDER the pilot jet screw, if it was missing or perished it'd leak air past the thread. I don't know if that is a thing or if he was just making stuff up but it might be worth a look? sorry if this is useless
+
+brannoch_k wrote:
+@dolores.wick not useless at all!! I'll check. what does the washer look like? I took the screw out and there was nothing under it but I assumed it was a cone seat
+
+dolores.wick wrote:
+I think it had a tiny spring too?? a little conical spring and then a washer, then the screw head. If you have the spring it'd have a small O-ring. I really can't remember. Dad kept a jam jar of bits
+
+odd_ferdie wrote:
+Pilot screws on Dellorto copies have a spring and a flat washer, the washer is nylon or fibre. If yours is missing that's your leak. Told you it was air.
+
+brannoch_k wrote:
+...ok so I just went and looked in the little bag the previous owner gave me with the bike and there IS a tiny spring and a fibre washer in a pill bottle labelled "Dunmore don't lose". They were not on the carb. I'll put them on and report back. I feel a combination of relief and an urge to scream
+
+grumpy_old_nev wrote:
+Never trust a ferry mechanic's labelling system. Mine kept spare fuses in a sock.
+
+Marguerite_Oyelaran wrote:
+Still check the crank seal after.
+
+---
+
+[page 2 of 4]
+
+brannoch_k wrote:
+Update. Fitted the spring and washer. It idles!!! For about four minutes. Then it starts hunting again but slower. Better but not fixed. Idle is sitting at roughly 1100 by the tacho I borrowed, which is a phone app so take with a bucket of salt
+
+odd_ferdie wrote:
+phone app tachos on two strokes are garbage, the sound's too noisy. Use a proper inductive one or just go by ear.
+
+brannoch_k wrote:
+well I don't have a proper one and the ear says "wobble"
+
+Tomasz_R wrote:
+Different angle. What fuel are you running and how old is the tank? You said the previous owner had it sat for years. Even with a clean carb, if the tank has rust or varnish the petcock gauze can partially clog and give intermittent starvation. At idle the demand is tiny so you'd think it'd be fine, but a half-blocked gauze plus a slightly sticky float needle gives exactly the hunting you describe: runs lean, flat-spots, catches, runs rich, repeats. Pull the fuel line off the carb and see how fast it fills a jar.
+
+grumpy_old_nev wrote:
+Tomasz that's a stretch but fine, it's a free test. Brannoch do it.
+
+brannoch_k wrote:
+did it. Half a pint in 40 seconds from the petcock on, which is I think ok? Maybe slow? I have no benchmark. The fuel looked clean though, a bit orange-ish tint
+
+Tomasz_R wrote:
+Orange tint = tank rust or old fuel. Half a pint in 40 sec is poor, honestly. A healthy gravity feed gives you that in about 15. Take the petcock apart.
+
+odd_ferdie wrote:
+Or just buy a new petcock. 22 quid.
+
+Tomasz_R wrote:
+New petcock won't fix a rusty tank, it'll block too. Fix the cause.
+
+odd_ferdie wrote:
+lol 'fix the cause' says the guy who spent four months restoring a tank only to find the cap vent was blocked the entire time
+
+Tomasz_R wrote:
+that was ONE time and it taught me exactly what I'm telling him
+
+Marguerite_Oyelaran wrote:
+Cap vent! Good shout actually. @brannoch_k does your filler cap have a pinhole or a groove? A blocked vent makes a vacuum, fuel flow drops over a few minutes. That would line up with "idles for four minutes then hunts"
+
+brannoch_k wrote:
+OH. That matches really well, it idled fine then slowly got worse. The cap is a replacement, a chrome one that came with a "Lark Style Tank Badge Set" from an auction. No idea about the vent. I'm going to take the cap off and run it with the cap just resting on top and see.
+
+---
+
+[page 3 of 4]
+
+brannoch_k wrote:
+Cap off test: idled for 22 minutes straight. I timed it, ate a sandwich, watched it the whole time like a hawk. Rock steady, about 1100 by phone, ear says "fine". Put cap back on, drove it round the yard, came back and within 5 minutes it was hunting again. Cap vent, confirmed. The cap has no hole. Zero. Smooth chrome dome. Someone sold me a cap with no vent and I've been blaming the carb for a week.
+
+grumpy_old_nev wrote:
+Well that's the thing sorted. A week of your life and a set of jets.
+
+dolores.wick wrote:
+so my dad was kind of right (washer) and also the cap thing was a total surprise! I love this thread. does it matter which drill size for the vent?
+
+odd_ferdie wrote:
+1mm. Maybe 1.2. Don't go mad. And do it from the inside out so you don't leave a burr in the thread, or at least deburr after. Also drill it at the high point of the cap, not the rim.
+
+Marguerite_Oyelaran wrote:
+Slightly disagree: drill it at the rim, in the groove under the lip, then the vent is protected from rain. Straight through the dome and you'll get water in the tank the first time it's parked in a drizzle. Ask me how I know. (a Lark in Penzance in 2014, never again.)
+
+odd_ferdie wrote:
+that's what the little rubber seal's for, Marguerite
+
+Marguerite_Oyelaran wrote:
+the little rubber seal is what, 2 mm thick? It does not stop a wet bike parked nose-down on a camber. We're not going to agree on this one.
+
+Tomasz_R wrote:
+For what it's worth I've had a vent through the dome with a tiny brass nipple soldered in, bent over. Looks ugly, works every time. And you can run a bit of silicone tube from it down behind the frame so fuel doesn't dribble on your leg if you tip it.
+
+grumpy_old_nev wrote:
+Behold the man who has never kicked a Lark over on a wet roundabout.
+
+brannoch_k wrote:
+Going with Marguerite's groove idea since the groove already exists under the lip, I just never noticed. I'll do 1mm with a pin vise because I do not trust my drill press near a chrome cap that cost me 18 quid and a week's dignity.
+
+Marguerite_Oyelaran wrote:
+Pin vise is the way. Go slow, wrap masking tape round the cap first so if the bit skates you don't scar the chrome.
+
+---
+
+[page 4 of 4]
+
+brannoch_k wrote:
+Drilled it. 1mm, in the groove. Tape saved me, the bit skidded once and left a scratch in the tape instead of the chrome. Refitted. Took it up the lane and back, 11 miles, stopped at the garage forecourt and let it idle for the entire time it took a woman to fill a transit van. Not one hunt. It just sat there going brap brap brap in a lovely steady way. I think I may have actually cried a bit, but there was exhaust smoke
+
+Also: with it running properly the plug is now a nice milk-chocolate colour, so I guess the tea leaves were readable after all @grumpy_old_nev
+
+grumpy_old_nev wrote:
+Don't push it.
+
+odd_ferdie wrote:
+Told you it was air. Technically air was involved. Air that couldn't get IN to the tank. I'm claiming it.
+
+Marguerite_Oyelaran wrote:
+Claim whatever you like Ferdie. Brannoch, now you've got it going please still check the crank seal because it'll go eventually, and do the gearbox oil, the previous owner's note said "oil looks fine" which in my experience means nobody has ever looked at it.
+
+brannoch_k wrote:
+checked the gearbox oil, it's the colour and consistency of cold gravy with sparkles in it. So that's the next job. Honestly thanks everyone, even the arguing. Especially the arguing, I learnt more from the cap fight than from the manual. Sending Dunmore guy a photo tonight. Will post the gravy results when I've drained it.
+
+dolores.wick wrote:
+please do!! and say hi to the Lark from me, dad would've loved this. he named his "Nora" because "she's noisy and won't be told"
+
+Tomasz_R wrote:
+Naming it is mandatory by the way. We vote on the name. I propose "Dunmore".
+
+odd_ferdie wrote:
+Seconded. Or "Gravy".
+
+brannoch_k wrote:
+Gravy it is. Obviously. Gravy the Lark. Update after the oil change, which I am dreading, because there's a drain plug on this thing that looks like it was installed by someone who hated the next owner.
+
+grumpy_old_nev wrote:
+They did. Use a six-point socket not the open spanner or you'll round it and then we'll be on page nine of this thread. And warm the case first with a hairdryer. And don't use the wife's hairdryer.

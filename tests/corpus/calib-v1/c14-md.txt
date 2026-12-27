@@ -1,0 +1,155 @@
+# Methods: Quantifying Leaf Water Loss in Drought-Stressed Seedlings
+
+*Draft methods section for the manuscript "Stomatal closure timing in seedlings of three upland shrub species under progressive soil drying." Numbers in square brackets are placeholders to be confirmed against the raw logs before submission.*
+
+## 1. Study design overview
+
+We grew seedlings of three shrub species under controlled glasshouse
+conditions and withheld water from half of them while monitoring leaf water
+loss, soil moisture and gas exchange. The aim was to estimate, for each
+species, the soil moisture at which stomata begin to close, and the
+subsequent rate of water loss through the leaf surface alone.
+
+The experiment had a fully crossed design:
+
+| Factor | Levels |
+|--------|--------|
+| Species | *Cistus*-like rockrose (R), gorse-like spiny shrub (G), heather-like ericoid (H) |
+| Treatment | well watered (control), progressive drought |
+| Replicates | 24 plants per species and treatment |
+| Total plants | 144 |
+
+Plants were randomised to bench positions in blocks of six, with one plant of
+each species-by-treatment combination per block, so that gradients in light
+and temperature across the glasshouse would not line up with a factor.
+
+## 2. Plant material and growth conditions
+
+Seeds were collected in autumn from at least 30 maternal plants per species
+at a single upland site and stored dry at 4 °C for [11] weeks. They were
+germinated on moist filter paper, transplanted at the two-leaf stage into
+1.5 L pots containing a mix of 60 percent sieved loam, 30 percent coarse sand
+and 10 percent peat by volume, and grown for 14 weeks before treatment began.
+
+Glasshouse conditions during growth and treatment:
+
+- Day temperature 22 ± 2 °C, night 14 ± 2 °C.
+- Supplementary light for 14 h per day, delivering about 380 µmol m⁻² s⁻¹ at
+  canopy height.
+- Relative humidity 55 to 70 percent, logged every 10 minutes.
+- Fertiliser: half-strength balanced solution every second watering.
+
+## 3. Drought treatment
+
+On day 0 all pots were watered to drip-point and left to drain for two
+hours. Control pots were then returned to field capacity every second day by
+weighing and topping up. Drought pots were left unwatered.
+
+Soil volumetric water content (VWC) was measured daily in each pot with a
+capacitance probe inserted to 10 cm depth. The probes were calibrated against
+oven-dry gravimetric samples of the same soil mix; the fitted relation was
+
+```
+VWC = 0.0031 * raw - 0.112        (R^2 = 0.97, n = 38)
+```
+
+where `raw` is the probe's raw count. Drought plants were considered fully
+stressed when VWC fell below 0.08 m³ m⁻³, and the experiment for a plant
+ended at that point or after day 28, whichever came first.
+
+## 4. Measurements
+
+### 4.1 Stomatal conductance
+
+Leaf stomatal conductance to water vapour (g_sw) was measured every second
+day between 10:00 and 12:00 on one fully expanded, sun-exposed leaf per
+plant, using a portable porometer. The instrument was calibrated before each
+session with the manufacturer's plate. To avoid time-of-day effects, the
+measurement order within each block was reversed on alternate days.
+
+### 4.2 Leaf water potential
+
+Predawn leaf water potential was measured on day 0, 7, 14, 21 and 28 on one
+terminal shoot per plant, using a pressure chamber. Shoots were excised
+before 05:30, sealed in a plastic bag and measured within 20 minutes. The
+balancing pressure was recorded as the first appearance of sap at the cut
+surface, observed under a 10× lens.
+
+### 4.3 Cuticular water loss
+
+Once stomata had closed (g_sw below 10 mmol m⁻² s⁻¹ on two consecutive
+measurements), one leaf per plant was excised, rehydrated for 4 h in the
+dark, then weighed repeatedly on a microbalance over 8 hours at 25 °C and
+30 percent relative humidity. Minimum conductance g_min was calculated from
+the slope of leaf mass against time, normalised by leaf area (scanned) and
+by the vapour pressure deficit, which was logged alongside.
+
+## 5. Statistical analysis
+
+All analyses were done in R. We describe the modelling choices here so that
+a reader can judge them.
+
+1. **Stomatal closure threshold.** For each drought plant, g_sw was plotted
+   against VWC and a segmented (broken-stick) regression with one
+   breakpoint was fitted. The breakpoint is taken as the VWC at which
+   stomata begin to close. Plants whose segmented fit did not improve on a
+   straight line (compared by the Davies test at α = 0.05) were reported as
+   "no detectable threshold" and excluded from the threshold comparison but
+   kept in the sample-size accounting.
+2. **Between-species differences** in the threshold were tested with a linear
+   mixed model with species as a fixed effect and block as a random
+   intercept. Residuals were checked by quantile plots; no transformation
+   was needed.
+3. **Water potential** over time was modelled with a repeated-measures
+   mixed model including a species-by-day interaction and an autoregressive
+   error structure within plants.
+4. **g_min** differences between species were tested with a one-way ANOVA
+   after a log transform, followed by Tukey comparisons.
+5. Effect sizes are reported with 95 percent confidence intervals, not only
+   p-values. We did not correct for multiple comparisons across the three
+   response variables, which were chosen in advance; Tukey adjustment was
+   applied within g_min only.
+
+### Power
+
+With 24 plants per group and an anticipated between-species difference in
+breakpoint of 0.03 m³ m⁻³ (standard deviation 0.035 from a pilot of
+[8] plants), the design has about 0.80 power at α = 0.05 for a pairwise
+comparison. A pilot-based standard deviation is itself uncertain, so this is
+a rough planning figure.
+
+## 6. Data handling and exclusions
+
+Exclusions were defined before data collection and applied blind to
+treatment:
+
+- Plants that died for reasons unrelated to drought (visible fungal
+  infection, damaged stem): excluded, with the reason recorded.
+- Porometer readings taken when chamber humidity exceeded 85 percent:
+  excluded.
+- Pressure chamber readings with a balancing pressure above the instrument's
+  rated maximum (4.0 MPa): recorded as "off scale" and treated as censored
+  in the mixed model.
+
+All raw instrument files and the analysis scripts are deposited in the
+project repository with a README describing every file. A seed is set for
+the one stochastic step, the bootstrap confidence intervals for breakpoints
+(2,000 resamples).
+
+## 7. Known limitations of the method
+
+- Pot volume limits rooting depth, so soil drying is faster than in the
+  field. Results describe seedling behaviour under rapid drought, not
+  established shrubs.
+- Porometer readings of a single leaf per plant per day are noisy; the
+  segmented regression averages over many days, but a single outlier near the
+  breakpoint can move it.
+- The capacitance probe's accuracy falls at very low VWC, which is exactly
+  the range of interest. We report the calibration error (±0.012 m³ m⁻³) and
+  the breakpoint estimates should be read accordingly.
+
+## 8. Ethics and permissions
+
+Seed collection took place under a landowner's written permission. No
+protected species were used, and no permits were required for the glasshouse
+work.

@@ -1,0 +1,290 @@
+// Package sweeper implements a background reaper for expired leases in the
+// Quillfeather job scheduler. Workers hold a lease on a job while they run it;
+// if a worker dies, its lease expires and the sweeper hands the job back to the
+// queue so that another worker can pick it up.
+//
+// The sweeper talks to storage through the Store interface so that it can be
+// tested without a database, and it reports what it did through a small
+// Observer interface rather than importing a metrics library.
+package sweeper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand"
+	"sort"
+	"sync"
+	"time"
+)
+
+// JobID identifies a job in the store.
+type JobID string
+
+// Lease describes a claim a worker has on a job.
+type Lease struct {
+	Job       JobID
+	Worker    string
+	ExpiresAt time.Time
+	Attempt   int
+}
+
+// Store is the subset of the persistence layer the sweeper needs.
+type Store interface {
+	// ExpiredLeases returns up to limit leases whose ExpiresAt is before the
+	// given instant, oldest first.
+	ExpiredLeases(ctx context.Context, before time.Time, limit int) ([]Lease, error)
+
+	// Requeue returns a job to the queue if and only if the lease it was
+	// read under is still the current one. It reports false when another
+	// process already changed the lease, which is not an error.
+	Requeue(ctx context.Context, l Lease, delay time.Duration) (bool, error)
+
+	// Bury moves a job to the dead-letter set. Same compare-and-swap rule.
+	Bury(ctx context.Context, l Lease, reason string) (bool, error)
+}
+
+// Observer receives the outcome of each sweep.
+type Observer interface {
+	Swept(result Result)
+}
+
+// Result summarises one pass of the sweeper.
+type Result struct {
+	Scanned  int
+	Requeued int
+	Buried   int
+	Raced    int
+	Failed   int
+	Took     time.Duration
+}
+
+// Config controls the sweeper. The zero value is not usable; call Defaults.
+type Config struct {
+	Interval    time.Duration // time between passes
+	Jitter      float64       // fraction of Interval added at random, 0 to 1
+	BatchSize   int           // leases examined per query
+	MaxBatches  int           // cap on queries per pass, to bound latency
+	MaxAttempts int           // attempts before a job is buried
+	BaseBackoff time.Duration // delay before the first retry
+	MaxBackoff  time.Duration // ceiling for the retry delay
+	Grace       time.Duration // extra time allowed past ExpiresAt for clock skew
+}
+
+// Defaults returns a configuration suitable for a mid-sized deployment.
+func Defaults() Config {
+	return Config{
+		Interval:    15 * time.Second,
+		Jitter:      0.2,
+		BatchSize:   200,
+		MaxBatches:  10,
+		MaxAttempts: 6,
+		BaseBackoff: 2 * time.Second,
+		MaxBackoff:  5 * time.Minute,
+		Grace:       3 * time.Second,
+	}
+}
+
+// Validate reports the first problem it finds with a configuration.
+func (c Config) Validate() error {
+	switch {
+	case c.Interval <= 0:
+		return errors.New("sweeper: Interval must be positive")
+	case c.Jitter < 0 || c.Jitter > 1:
+		return fmt.Errorf("sweeper: Jitter %.2f outside [0, 1]", c.Jitter)
+	case c.BatchSize < 1 || c.MaxBatches < 1:
+		return errors.New("sweeper: BatchSize and MaxBatches must be at least 1")
+	case c.MaxAttempts < 1:
+		return errors.New("sweeper: MaxAttempts must be at least 1")
+	case c.BaseBackoff <= 0 || c.MaxBackoff < c.BaseBackoff:
+		return errors.New("sweeper: backoff bounds are inconsistent")
+	}
+	return nil
+}
+
+// Sweeper periodically reclaims expired leases.
+type Sweeper struct {
+	cfg   Config
+	store Store
+	obs   Observer
+	log   *slog.Logger
+	now   func() time.Time
+	rng   *rand.Rand
+
+	mu      sync.Mutex
+	running bool
+}
+
+// New builds a Sweeper. Observer and logger may be nil.
+func New(cfg Config, store Store, obs Observer, log *slog.Logger) (*Sweeper, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if store == nil {
+		return nil, errors.New("sweeper: store is required")
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Sweeper{
+		cfg:   cfg,
+		store: store,
+		obs:   obs,
+		log:   log,
+		now:   time.Now,
+		rng:   rand.New(rand.NewSource(time.Now().UnixNano())),
+	}, nil
+}
+
+// Run blocks, sweeping until ctx is cancelled. Only one Run may be active.
+func (s *Sweeper) Run(ctx context.Context) error {
+	s.mu.Lock()
+	if s.running {
+		s.mu.Unlock()
+		return errors.New("sweeper: already running")
+	}
+	s.running = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.running = false
+		s.mu.Unlock()
+	}()
+
+	timer := time.NewTimer(s.nextDelay())
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			res := s.Sweep(ctx)
+			if s.obs != nil {
+				s.obs.Swept(res)
+			}
+			timer.Reset(s.nextDelay())
+		}
+	}
+}
+
+// nextDelay spreads passes from many replicas so they do not stampede the
+// store at the same instant.
+func (s *Sweeper) nextDelay() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	extra := time.Duration(s.rng.Float64() * s.cfg.Jitter * float64(s.cfg.Interval))
+	return s.cfg.Interval + extra
+}
+
+// Sweep performs one pass and returns what happened. Errors from individual
+// jobs are counted, logged and skipped: one poisoned row must not stop the
+// reclamation of the rest.
+func (s *Sweeper) Sweep(ctx context.Context) Result {
+	started := s.now()
+	var res Result
+	cutoff := started.Add(-s.cfg.Grace)
+
+	for batch := 0; batch < s.cfg.MaxBatches; batch++ {
+		if ctx.Err() != nil {
+			break
+		}
+		leases, err := s.store.ExpiredLeases(ctx, cutoff, s.cfg.BatchSize)
+		if err != nil {
+			s.log.Error("listing expired leases", "err", err, "batch", batch)
+			res.Failed++
+			break
+		}
+		if len(leases) == 0 {
+			break
+		}
+		res.Scanned += len(leases)
+		for _, l := range leases {
+			s.reclaim(ctx, l, &res)
+		}
+		if len(leases) < s.cfg.BatchSize {
+			break
+		}
+	}
+
+	res.Took = s.now().Sub(started)
+	return res
+}
+
+func (s *Sweeper) reclaim(ctx context.Context, l Lease, res *Result) {
+	if l.Attempt >= s.cfg.MaxAttempts {
+		reason := fmt.Sprintf("lease expired on attempt %d of %d (worker %s)",
+			l.Attempt, s.cfg.MaxAttempts, l.Worker)
+		ok, err := s.store.Bury(ctx, l, reason)
+		switch {
+		case err != nil:
+			s.log.Error("burying job", "job", l.Job, "err", err)
+			res.Failed++
+		case !ok:
+			res.Raced++
+		default:
+			res.Buried++
+			s.log.Warn("job buried", "job", l.Job, "attempts", l.Attempt)
+		}
+		return
+	}
+
+	delay := s.backoff(l.Attempt)
+	ok, err := s.store.Requeue(ctx, l, delay)
+	switch {
+	case err != nil:
+		s.log.Error("requeueing job", "job", l.Job, "err", err)
+		res.Failed++
+	case !ok:
+		res.Raced++
+	default:
+		res.Requeued++
+	}
+}
+
+// backoff doubles the delay for each attempt, caps it, and applies "equal
+// jitter": half the delay is fixed and half is random. That keeps retries
+// from a crashed worker's whole fleet of jobs from landing together.
+func (s *Sweeper) backoff(attempt int) time.Duration {
+	d := s.cfg.BaseBackoff
+	for i := 1; i < attempt && d < s.cfg.MaxBackoff; i++ {
+		d *= 2
+	}
+	if d > s.cfg.MaxBackoff {
+		d = s.cfg.MaxBackoff
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	half := d / 2
+	return half + time.Duration(s.rng.Int63n(int64(half)+1))
+}
+
+// Summarise folds several results into one, for dashboards that poll less
+// often than the sweeper runs.
+func Summarise(results []Result) Result {
+	var total Result
+	for _, r := range results {
+		total.Scanned += r.Scanned
+		total.Requeued += r.Requeued
+		total.Buried += r.Buried
+		total.Raced += r.Raced
+		total.Failed += r.Failed
+		total.Took += r.Took
+	}
+	return total
+}
+
+// Oldest returns the lease that has been expired the longest, or false when
+// the slice is empty. It does not modify its argument.
+func Oldest(leases []Lease) (Lease, bool) {
+	if len(leases) == 0 {
+		return Lease{}, false
+	}
+	sorted := make([]Lease, len(leases))
+	copy(sorted, leases)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].ExpiresAt.Before(sorted[j].ExpiresAt)
+	})
+	return sorted[0], true
+}

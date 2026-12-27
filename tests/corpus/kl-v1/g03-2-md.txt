@@ -1,0 +1,185 @@
+# 铁锚（Tieman）：面向嵌入式场景的轻量级任务调度库
+
+铁锚是一个用 Rust 编写、无需分配堆内存的任务调度库，专为内存只有 64 KB 到 512 KB 的微控制器设计。它的核心想法很朴素：把"谁先跑"这件事从运行时的猜测变成编译期的证明，让调度结果在每一次构建里都完全相同。
+
+当前版本为 `0.9.4`，最低支持的 Rust 版本是 `1.76`。已经在 STM32G474、RP2040 和 ESP32-C3 三种芯片上做过长时间稳定性测试，累计运行约 14,000 小时，没有出现过一次栈溢出。
+
+## 目录
+
+- [为什么要写这个库](#为什么要写这个库)
+- [快速开始](#快速开始)
+- [核心概念](#核心概念)
+- [配置项](#配置项)
+- [性能数据](#性能数据)
+- [常见问题](#常见问题)
+- [贡献指南](#贡献指南)
+
+## 为什么要写这个库
+
+我们团队原来用的是一套基于优先级抢占的 RTOS，在一台工业温控器上出过一个很难复现的故障：每隔大约 19 天，加热回路的采样会晚 3 毫秒，导致 PID 输出抖动。排查了五周，最后发现是两个低优先级任务在特定相位下同时持有同一把互斥锁，引发了短暂的优先级反转。
+
+问题本身并不新鲜。真正让我们不舒服的是，**我们没有办法在代码里证明它不会再次发生**。于是有了铁锚：任务的周期、最坏执行时间（WCET）和资源占用都写在类型里，如果可调度性分析不通过，项目根本编译不过。
+
+> 注意：铁锚不是一个通用 RTOS。它没有动态创建任务的接口，没有文件系统，也没有网络栈。如果你需要这些，请使用更成熟的方案。
+
+## 快速开始
+
+### 安装
+
+在 `Cargo.toml` 中添加依赖：
+
+```toml
+[dependencies]
+tieman = { version = "0.9.4", default-features = false, features = ["tick-1khz", "wcet-check"] }
+```
+
+### 第一个程序
+
+下面的例子定义了两个周期任务：一个每 10 ms 读取一次温度传感器，另一个每 250 ms 刷新一次显示。
+
+```rust
+#![no_std]
+#![no_main]
+
+use tieman::{task, Period, Wcet, Scheduler, Resource};
+
+static ADC_BUS: Resource<AdcDriver> = Resource::new(AdcDriver::init());
+
+#[task(period = Period::ms(10), wcet = Wcet::us(420), uses = [ADC_BUS])]
+fn read_temperature(ctx: &mut Context) {
+    let raw = ctx.adc_bus.sample(Channel::Pt100);
+    ctx.shared.latest_temp = convert_pt100(raw);
+}
+
+#[task(period = Period::ms(250), wcet = Wcet::us(1_800))]
+fn refresh_display(ctx: &mut Context) {
+    ctx.display.draw_number(ctx.shared.latest_temp, 1);
+}
+
+#[tieman::entry]
+fn main() -> ! {
+    let scheduler = Scheduler::build::<2>()
+        .add(read_temperature)
+        .add(refresh_display)
+        .verify()        // 编译期可调度性检查
+        .finish();
+    scheduler.run()
+}
+```
+
+如果把 `read_temperature` 的周期改成 `Period::us(500)`，同时保持 WCET 为 420 微秒，编译器会给出如下错误：
+
+```text
+error[E0080]: 利用率超出上限
+  --> src/main.rs:14:1
+   |
+   = note: U = 0.84 + 0.0072 = 0.8472 > 0.8284 (Liu–Layland 上界, n = 2)
+```
+
+## 核心概念
+
+### 任务（Task）
+
+任务由 `#[task]` 宏声明，必须指定 `period` 和 `wcet`。可选参数见下表。
+
+| 参数         | 类型                | 是否必填 | 说明                                       |
+|--------------|---------------------|----------|--------------------------------------------|
+| `period`     | `Period`            | 是       | 任务周期，最小粒度由 `tick-*` 特性决定     |
+| `wcet`       | `Wcet`              | 是       | 最坏执行时间，超出时触发 `on_overrun`      |
+| `offset`     | `Period`            | 否       | 首次释放相对于系统启动的偏移，默认 0       |
+| `uses`       | `[&Resource<T>]`    | 否       | 任务访问的共享资源列表                     |
+| `on_overrun` | `Overrun`           | 否       | `Skip`、`Abort` 或 `Log`，默认 `Abort`     |
+| `deadline`   | `Period`            | 否       | 相对截止期，默认等于 `period`              |
+
+### 资源（Resource）
+
+资源是被多个任务共享的数据，由**优先级天花板协议**保护。铁锚在编译期计算每个资源的天花板优先级，所以运行时的加锁操作只是修改一个寄存器，开销约为 6 个时钟周期。
+
+1. 声明资源时必须给出初始值，不允许 `Option::None` 式的延迟初始化。
+2. 一个任务最多同时持有 4 个资源，且获取顺序由宏自动排序，**无法产生死锁**。
+3. 资源的临界区也计入 WCET，宏会把它加到调用者的预算里。
+
+### 时钟节拍
+
+节拍由特性开关选择：
+
+- `tick-1khz`：1 ms 节拍，适合大多数控制回路；
+- `tick-10khz`：100 µs 节拍，仅建议在主频高于 64 MHz 时使用；
+- `tick-tickless`：无节拍模式，依赖硬件比较寄存器，功耗最低，但 WCET 分析更严格。
+
+## 配置项
+
+所有配置通过环境变量或项目根目录下的 `tieman.toml` 提供。环境变量优先。
+
+```toml
+# tieman.toml
+[scheduler]
+policy = "rm"            # 可选: "rm"（速率单调）、"edf"（最早截止期优先）
+stack_guard = 32         # 每个任务栈底保留的哨兵字节数
+max_tasks = 16
+
+[analysis]
+margin = 0.05            # 在利用率上限之上额外保留 5% 余量
+exact = true             # 使用精确响应时间分析而非 Liu–Layland 近似
+
+[trace]
+buffer_kib = 8
+format = "ctf"           # "ctf" 或 "raw"
+```
+
+几点说明：
+
+- `policy = "edf"` 时，利用率上限为 1.0，但会失去与 `offset` 配合使用的某些保证；
+- `exact = true` 会使编译时间增加，在 16 个任务的项目里约多出 2.3 秒；
+- 如果 `buffer_kib` 小于 2，追踪功能会被静默关闭，并在构建日志里写一条 `warning`。
+
+## 性能数据
+
+以下数据在 `STM32G474RE`（170 MHz，零等待状态闪存）上用 `cargo build --release` 测得，工具链为 `rustc 1.78`，优化级别 `opt-level = "s"`。
+
+| 指标                         | 铁锚 0.9.4 | 某商用 RTOS | 备注                          |
+|------------------------------|-----------:|------------:|-------------------------------|
+| 上下文切换（周期数）         |        112 |         286 | 含寄存器压栈                  |
+| 加锁（周期数）               |          6 |          74 | 优先级天花板                  |
+| Flash 占用（字节）           |      3,940 |      11,208 | 8 个任务，不含应用代码        |
+| RAM 占用（字节）             |        612 |       2,816 | 每任务栈 128 字节             |
+| 最坏中断延迟（µs）           |       0.9  |         2.7 | 示波器实测，100 万次采样      |
+
+需要说明的是，对比方的数字来自我们自己的配置，没有做过厂商推荐的调优。读者应当把它们看作数量级参考，而非严格的横向评测。
+
+## 常见问题
+
+### 编译提示 `E0080` 但我确定任务是可调度的
+
+先检查两件事：一是 `wcet` 是否包含了资源临界区的时间；二是 `margin` 是否设得过大。如果 `exact = false`，Liu–Layland 上界对 n 较大的任务集非常保守（n = 8 时约为 0.7241）。把 `exact` 打开通常可以解决。
+
+### 能否在运行时修改任务周期？
+
+不能，这是有意为之的限制。如果你需要两套工作模式，请定义两个 `Scheduler` 实例，并在模式切换点用 `Scheduler::handover()` 交接，它保证切换发生在一个超周期的边界上。
+
+### 为什么不支持 `async`？
+
+我们评估过。`async` 状态机的大小在编译期难以精确预测，会破坏 WCET 的静态分析。这个决定可能在 `1.0` 之前重新讨论，相关讨论见 [issue #212](https://example.org/tieman/issues/212)。
+
+## 贡献指南
+
+欢迎提交补丁，但请遵守以下约定：
+
+1. 先开 issue 说明动机，再动手写代码；
+2. 每个提交只做一件事，提交信息使用 `类型: 简述` 的格式，例如 `fix: 修正 EDF 模式下的 offset 对齐`；
+3. 新增的公开 API 必须带有 `#[doc]` 示例，并通过 `cargo test --doc`；
+4. 涉及汇编的改动必须在至少两种芯片上验证，并把示波器截图或逻辑分析仪的导出文件放进 PR；
+5. 不接受引入 `alloc` 依赖的补丁。
+
+本地运行全部检查：
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --features "tick-1khz wcet-check"
+cargo run --example sched_report -- --chip stm32g474
+```
+
+## 许可证
+
+双重许可：`MIT` 或 `Apache-2.0`，任选其一。项目由 `林培文`、`Ayşe Demirtaş` 和 `Dag Haugerud` 维护；本文档最后更新于 2026 年 11 月 27 日。

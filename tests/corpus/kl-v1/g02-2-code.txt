@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""compliance_rules.py - a small rule engine with its own rule language.
+
+Rules look like this:
+
+    rule R-017 severity=high "Large cash transfers need a second approver":
+        when txn.kind == "cash" and txn.amount >= 9500.00 and not txn.approvers >= 2
+        then flag("second approval missing", txn.id)
+
+    rule R-021 severity=low "Stale KYC":
+        when days_since(customer.kyc_date) > 365 or customer.kyc_date is null
+        then flag("kyc expired", customer.id)
+
+Grammar (informal):
+
+    file      := rule*
+    rule      := "rule" ID ("severity" "=" ID)? STRING ":" "when" expr "then" action
+    action    := "flag" "(" STRING ("," path)? ")"
+    expr      := or_expr
+    or_expr   := and_expr ("or" and_expr)*
+    and_expr  := not_expr ("and" not_expr)*
+    not_expr  := "not" not_expr | cmp
+    cmp       := sum (("=="|"!="|"<"|"<="|">"|">="|"in"|"is") sum)?
+    sum       := term (("+"|"-") term)*   # term binds * and / over atoms
+    atom      := NUMBER | STRING | "null" | "true" | "false" | path
+               | ID "(" [expr ("," expr)*] ")" | "(" expr ")" | "[" [expr ("," expr)*] "]"
+    path      := ID ("." ID)*
+
+Comments start with '#' and run to the end of the line.
+"""
+
+import datetime as dt
+import re
+import sys
+from dataclasses import dataclass, field
+
+
+class RuleError(Exception):
+    def __init__(self, msg, line):
+        super().__init__(f"line {line}: {msg}")
+        self.line = line
+
+
+# ---------------------------------------------------------------- lexer ----
+
+TOKEN_SPEC = [
+    ("WS", r"[ \t\r]+"),
+    ("COMMENT", r"#[^\n]*"),
+    ("NL", r"\n"),
+    ("NUMBER", r"\d+(?:\.\d+)?"),
+    ("STRING", r'"(?:[^"\\\n]|\\.)*"'),
+    ("OP", r"==|!=|<=|>=|<|>|\+|-|\*|/"),
+    ("PUNCT", r"[():,.=\[\]]"),
+    ("ID", r"[A-Za-z_][A-Za-z0-9_\-]*"),
+]
+TOKEN_RE = re.compile("|".join(f"(?P<{n}>{p})" for n, p in TOKEN_SPEC))
+KEYWORDS = {"rule", "when", "then", "and", "or", "not", "in", "is", "null", "true", "false"}
+
+
+@dataclass
+class Token:
+    kind: str
+    text: str
+    line: int
+
+
+def tokenize(src):
+    pos, line, out = 0, 1, []
+    while pos < len(src):
+        m = TOKEN_RE.match(src, pos)
+        if not m:
+            raise RuleError(f"unexpected character {src[pos]!r}", line)
+        kind, text = m.lastgroup, m.group()
+        pos = m.end()
+        if kind == "NL":
+            line += 1
+        elif kind in ("WS", "COMMENT"):
+            continue
+        elif kind == "ID" and text in KEYWORDS:
+            out.append(Token("KW", text, line))
+        elif kind == "STRING":
+            out.append(Token("STRING", bytes(text[1:-1], "utf-8").decode("unicode_escape"), line))
+        else:
+            out.append(Token(kind, text, line))
+    out.append(Token("EOF", "", line))
+    return out
+
+
+# ------------------------------------------------------------------ AST ----
+
+@dataclass
+class Rule:
+    ident: str
+    severity: str
+    title: str
+    cond: tuple
+    message: str
+    subject: tuple | None
+    line: int
+
+
+@dataclass
+class Finding:
+    rule: str
+    severity: str
+    message: str
+    subject: object
+    title: str = field(default="")
+
+
+# --------------------------------------------------------------- parser ----
+
+class Parser:
+    def __init__(self, tokens):
+        self.toks, self.i = tokens, 0
+
+    @property
+    def cur(self):
+        return self.toks[self.i]
+
+    def at(self, kind, text=None):
+        t = self.cur
+        return t.kind == kind and (text is None or t.text == text)
+
+    def eat(self, kind, text=None):
+        if not self.at(kind, text):
+            want = text or kind
+            raise RuleError(f"expected {want!r}, found {self.cur.text or 'end of file'!r}", self.cur.line)
+        t = self.cur
+        self.i += 1
+        return t
+
+    def accept(self, kind, text=None):
+        if self.at(kind, text):
+            return self.eat(kind, text)
+        return None
+
+    def parse_file(self):
+        rules = []
+        while not self.at("EOF"):
+            rules.append(self.parse_rule())
+        return rules
+
+    def parse_rule(self):
+        start = self.eat("KW", "rule")
+        ident = self.eat("ID").text
+        severity = "medium"
+        if self.at("ID", "severity"):
+            self.eat("ID")
+            self.eat("PUNCT", "=")
+            severity = self.eat("ID").text
+            if severity not in ("low", "medium", "high"):
+                raise RuleError(f"unknown severity {severity!r}", start.line)
+        title = self.eat("STRING").text
+        self.eat("PUNCT", ":")
+        self.eat("KW", "when")
+        cond = self.expr()
+        self.eat("KW", "then")
+        act = self.eat("ID")
+        if act.text != "flag":
+            raise RuleError(f"unknown action {act.text!r}", act.line)
+        self.eat("PUNCT", "(")
+        message = self.eat("STRING").text
+        subject = self.path_expr() if self.accept("PUNCT", ",") else None
+        self.eat("PUNCT", ")")
+        return Rule(ident, severity, title, cond, message, subject, start.line)
+
+    def expr(self):
+        node = self.and_expr()
+        while self.accept("KW", "or"):
+            node = ("or", node, self.and_expr())
+        return node
+
+    def and_expr(self):
+        node = self.not_expr()
+        while self.accept("KW", "and"):
+            node = ("and", node, self.not_expr())
+        return node
+
+    def not_expr(self):
+        if self.accept("KW", "not"):
+            return ("not", self.not_expr())
+        return self.cmp()
+
+    def cmp(self):
+        left = self.sum()
+        t = self.cur
+        if t.kind == "OP" and t.text in ("==", "!=", "<", "<=", ">", ">="):
+            self.i += 1
+            return ("cmp", t.text, left, self.sum())
+        if self.accept("KW", "in"):
+            return ("in", left, self.sum())
+        if self.accept("KW", "is"):
+            negate = bool(self.accept("KW", "not"))
+            self.eat("KW", "null")
+            return ("isnull", left, negate)
+        return left
+
+    def sum(self):
+        node = self.term()
+        while self.cur.kind == "OP" and self.cur.text in "+-":
+            op = self.eat("OP").text
+            node = ("arith", op, node, self.term())
+        return node
+
+    def term(self):
+        node = self.atom()
+        while self.cur.kind == "OP" and self.cur.text in "*/":
+            op = self.eat("OP").text
+            node = ("arith", op, node, self.atom())
+        return node
+
+    def path_expr(self):
+        parts = [self.eat("ID").text]
+        while self.accept("PUNCT", "."):
+            parts.append(self.eat("ID").text)
+        return ("path", tuple(parts))
+
+    def atom(self):
+        t = self.cur
+        if t.kind == "NUMBER":
+            self.i += 1
+            return ("lit", float(t.text) if "." in t.text else int(t.text))
+        if t.kind == "STRING":
+            self.i += 1
+            return ("lit", t.text)
+        if self.accept("KW", "null"):
+            return ("lit", None)
+        if self.accept("KW", "true"):
+            return ("lit", True)
+        if self.accept("KW", "false"):
+            return ("lit", False)
+        if self.accept("PUNCT", "("):
+            node = self.expr()
+            self.eat("PUNCT", ")")
+            return node
+        if self.accept("PUNCT", "["):
+            items = []
+            if not self.at("PUNCT", "]"):
+                items.append(self.expr())
+                while self.accept("PUNCT", ","):
+                    items.append(self.expr())
+            self.eat("PUNCT", "]")
+            return ("list", items)
+        if t.kind == "ID":
+            if self.toks[self.i + 1].text == "(":
+                self.i += 2
+                args = []
+                if not self.at("PUNCT", ")"):
+                    args.append(self.expr())
+                    while self.accept("PUNCT", ","):
+                        args.append(self.expr())
+                self.eat("PUNCT", ")")
+                return ("call", t.text, args)
+            return self.path_expr()
+        raise RuleError(f"unexpected {t.text or 'end of file'!r}", t.line)
+
+
+# ------------------------------------------------------------ evaluator ----
+
+def _days_since(value, today):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = dt.date.fromisoformat(value)
+    return (today - value).days
+
+
+class Evaluator:
+    """Missing paths evaluate to None; ordering comparisons with None are false."""
+
+    def __init__(self, today=None):
+        self.today = today or dt.date.today()
+        self.funcs = {
+            "days_since": lambda v: _days_since(v, self.today),
+            "len": lambda v: None if v is None else len(v),
+            "lower": lambda v: None if v is None else str(v).lower(),
+        }
+
+    def eval(self, node, env):
+        kind = node[0]
+        if kind == "lit":
+            return node[1]
+        if kind == "path":
+            cur = env
+            for part in node[1]:
+                if isinstance(cur, dict) and part in cur:
+                    cur = cur[part]
+                else:
+                    return None
+            return cur
+        if kind == "list":
+            return [self.eval(n, env) for n in node[1]]
+        if kind == "not":
+            return not self.eval(node[1], env)
+        if kind == "and":
+            return bool(self.eval(node[1], env)) and bool(self.eval(node[2], env))
+        if kind == "or":
+            return bool(self.eval(node[1], env)) or bool(self.eval(node[2], env))
+        if kind == "isnull":
+            res = self.eval(node[1], env) is None
+            return not res if node[2] else res
+        if kind == "in":
+            needle, hay = self.eval(node[1], env), self.eval(node[2], env)
+            return hay is not None and needle in hay
+        if kind == "arith":
+            a, b = self.eval(node[2], env), self.eval(node[3], env)
+            if a is None or b is None:
+                return None
+            if node[1] == "/" and b == 0:
+                return None
+            return {"+": a + b, "-": a - b, "*": a * b}.get(node[1]) if node[1] != "/" else a / b
+        if kind == "cmp":
+            op, a, b = node[1], self.eval(node[2], env), self.eval(node[3], env)
+            if op == "==":
+                return a == b
+            if op == "!=":
+                return a != b
+            if a is None or b is None:
+                return False
+            try:
+                return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
+            except TypeError:
+                return False
+        if kind == "call":
+            fn = self.funcs.get(node[1])
+            if fn is None:
+                raise KeyError(f"unknown function {node[1]!r}")
+            return fn(*[self.eval(a, env) for a in node[2]])
+        raise AssertionError(f"bad node {kind}")
+
+    def run(self, rules, env):
+        found = []
+        for rule in rules:
+            if self.eval(rule.cond, env):
+                subj = self.eval(rule.subject, env) if rule.subject else None
+                found.append(Finding(rule.ident, rule.severity, rule.message, subj, rule.title))
+        return found
+
+
+def load_rules(src):
+    rules = Parser(tokenize(src)).parse_file()
+    seen = {}
+    for r in rules:
+        if r.ident in seen:
+            raise RuleError(f"duplicate rule id {r.ident} (first at line {seen[r.ident]})", r.line)
+        seen[r.ident] = r.line
+    return rules
+
+
+SAMPLE = '''
+rule R-017 severity=high "Large cash transfers need a second approver":
+    when txn.kind == "cash" and txn.amount >= 9500.00 and not txn.approvers >= 2
+    then flag("second approval missing", txn.id)
+
+rule R-021 severity=low "Stale KYC":
+    when days_since(customer.kyc_date) > 365 or customer.kyc_date is null
+    then flag("kyc expired", customer.id)
+
+rule R-030 "Sanctioned country":
+    when lower(txn.country) in ["xx", "yy"] and txn.amount * 1.2 > 100
+    then flag("restricted corridor", txn.id)
+'''
+
+if __name__ == "__main__":
+    try:
+        rules = load_rules(SAMPLE if len(sys.argv) < 2 else open(sys.argv[1]).read())
+    except RuleError as e:
+        sys.exit(f"parse error: {e}")
+    ev = Evaluator(today=dt.date(2025, 6, 1))
+    case = {
+        "txn": {"id": "T-88", "kind": "cash", "amount": 12000.0, "approvers": 1, "country": "YY"},
+        "customer": {"id": "C-9", "kyc_date": "2024-02-11"},
+    }
+    for f in ev.run(rules, case):
+        print(f"[{f.severity:6}] {f.rule}: {f.message} ({f.subject}) - {f.title}")

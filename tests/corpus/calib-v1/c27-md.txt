@@ -1,0 +1,184 @@
+# Bring-up Notes: Sparrowboard Rev C
+
+*Environmental sensor node, Rev C prototype. Bring-up led by Imre Vass, with Calla Dunmore on RF and Priya Nandakumar on power. Notes kept in chronological order so we can reconstruct what we tried when something breaks again.*
+
+## Board summary
+
+| Item | Detail |
+|---|---|
+| MCU | 32-bit Cortex-M4, 128 KiB flash, 32 KiB SRAM, 48 MHz max |
+| Radio | Sub-GHz transceiver on SPI1, 868 MHz band |
+| Sensors | Temperature/humidity (I2C, address 0x44), barometer (I2C, 0x76), soil moisture (ADC) |
+| Power | Single LiFePO4 cell, buck-boost to 3.3 V, solar trickle input |
+| Debug | 10-pin SWD header, UART0 on test pads |
+| Target sleep current | under 4 uA |
+
+## Day 1: Power rails
+
+Goal: confirm the board does not catch fire.
+
+1. Fed 3.3 V from the bench supply with the battery disconnected, current limit at 50 mA.
+2. Idle draw with the MCU held in reset: 0.8 mA. Higher than expected; the radio's TCXO enable pin floats and the oscillator runs freely. Noted for Rev D.
+3. Measured the buck-boost output with the cell attached at 3.4 V: 3.31 V, ripple 18 mV peak to peak at 100 kHz. Fine.
+4. Checked the solar input with a 5 V bench source through a 10 ohm resistor. The charge LED lit and the cell voltage rose 14 mV in ten minutes.
+
+**Result:** rails are good. One bodge wire needed for the TCXO enable (pulled low with a 100 k resistor on the underside).
+
+## Day 2: Getting a debugger to talk
+
+The probe reported `no target detected` until we swapped the 10-pin cable, which turned out to be wired in the mirrored orientation. With the new cable:
+
+```text
+$ openocd -f interface/cmsis-dap.cfg -f target/sparrow_m4.cfg
+Info : CMSIS-DAP: SWD supported
+Info : SWD DPIDR 0x2ba01477
+Info : sparrow.cpu: hardware has 6 breakpoints, 4 watchpoints
+Info : starting gdb server for sparrow.cpu on 3333
+```
+
+DPIDR matches the datasheet, so the core is alive. Flash erase and write succeeded at the default 1 MHz clock; we raised it to 4 MHz without trouble.
+
+## Day 3: Blinky and the clock tree
+
+First program toggles the status LED on PB3.
+
+```c
+int main(void)
+{
+    clock_init_hsi48();
+    gpio_mode(PORT_B, 3, GPIO_OUTPUT);
+
+    for (;;) {
+        gpio_toggle(PORT_B, 3);
+        delay_cycles(4800000);   /* about 100 ms at 48 MHz */
+    }
+}
+```
+
+The LED blinked at roughly 2.4 Hz rather than 5 Hz. A scope on the pin showed the half-period at 208 ms, which means the core was running at about 23 MHz. The cause was a reset value of the clock divider we had forgotten to clear. After setting `CLK_DIV = 0` in `clock_init_hsi48()` the period measured 99.8 ms.
+
+**Lesson:** do not trust `delay_cycles` before the scope has agreed with it.
+
+## Day 4: I2C sensors
+
+The temperature sensor answered at 0x44 on the first scan. The barometer did not appear at 0x76.
+
+Things we checked, in order:
+
+- [x] Pull-ups present (4.7 k to 3.3 V on both lines)
+- [x] Barometer power pin reads 3.3 V
+- [x] SDA/SCL not swapped (compared against the schematic)
+- [x] Address pin strapping (grounded, so 0x76 expected)
+- [ ] Is the chip actually the part we ordered?
+
+The last one was the culprit: the assembly house fitted the pin-compatible variant whose address is 0x77. A scan found it immediately. The driver now accepts either address and reads the chip ID register to decide which compensation table to use.
+
+Sample read after the fix:
+
+```text
+temp   = 21.43 C
+hum    = 48.2 %
+press  = 1011.7 hPa
+```
+
+We cross-checked against a handheld meter on the bench: 21.5 C and 47 percent. Within tolerance.
+
+## Day 5: Radio link
+
+Calla configured the transceiver for 868.3 MHz, 2-FSK at 50 kbit/s, deviation 25 kHz, 14 dBm output.
+
+| Test | Distance | Result |
+|---|---|---|
+| Bench to bench | 0.5 m | 100 percent, RSSI -32 dBm |
+| Across the lab | 9 m | 100 percent, RSSI -61 dBm |
+| Corridor, line of sight | 38 m | 100 percent, RSSI -84 dBm |
+| Stairwell, no line of sight | 22 m | 71 percent, RSSI -102 dBm |
+
+The first attempt at the stairwell run lost every packet. The antenna matching network had a 2.2 nH inductor fitted where the layout called for 3.9 nH. After the swap the result in the table above was repeatable. We ran 1000 packets per row.
+
+> **Note for the next revision:** add a footprint for a pi-matching network so the match can be tuned without desoldering the radio.
+
+## Day 6: Sleep current
+
+This is the number the product lives or dies on.
+
+1. Put the MCU into the deepest stop mode with RAM retained, radio in sleep, sensors in standby.
+2. Measured with a source-measure unit in 10 nA resolution.
+3. First reading: **41 uA**.
+
+That is ten times too high. Procedure for hunting it:
+
+- Disconnect the radio: 41 uA to 38 uA. Not the main culprit.
+- Remove the soil moisture divider: 38 uA to 5.9 uA. Found it. The divider ran continuously.
+- Gate the divider through a GPIO: 5.9 uA to 4.4 uA after tuning GPIO states.
+- Set unused pins to analog mode: 4.4 uA to **3.6 uA**.
+
+Final sleep draw is 3.6 uA, within target. A year on a 600 mAh cell, with ten-minute wake-ups, is estimated at 2.1 years.
+
+## Open issues
+
+| ID | Description | Owner | Status |
+|---|---|---|---|
+| SB-14 | TCXO enable floats; needs pull-down in layout | Imre | Bodge in place |
+| SB-15 | Matching network not tunable | Calla | Rev D |
+| SB-17 | Soil divider must be switched | Priya | Fixed in firmware, hardware change planned |
+| SB-19 | Cable for SWD header is easy to mirror | Imre | Add a keyed connector |
+| SB-21 | Brown-out at 2.55 V under radio TX | Priya | Investigate bulk capacitance |
+
+## Checklist before declaring bring-up complete
+
+- [x] Power rails verified
+- [x] Debug connection stable at 4 MHz
+- [x] Clock tree matches expectation
+- [x] I2C sensors respond
+- [x] Radio link over 30 m
+- [x] Sleep current below 4 uA
+- [ ] Brown-out margin under transmit
+- [ ] Reset-pin glitch immunity (touch test)
+- [ ] 72-hour soak on the shelf
+
+Next steps: Priya swaps in a 220 uF capacitor on the 3.3 V rail to see whether SB-21 improves. Imre will start the soak test tomorrow and record temperature alongside current.
+
+## Appendix A: Test fixture log
+
+Every probe we used for bring-up, with the settings that worked, so the next person does not have to guess.
+
+| Instrument | Setting | Used for |
+|---|---|---|
+| Oscilloscope, 100 MHz | 10x probe, AC coupling for ripple, DC for rails | Clock check, buck-boost ripple |
+| Source-measure unit | 3.3 V, 10 nA range, 1 s integration | Sleep current |
+| Logic analyser | 24 MHz sample rate, I2C decoder on PB6/PB7 | Sensor scans |
+| Spectrum analyser | Centre 868.3 MHz, span 2 MHz, RBW 10 kHz | Radio carrier and spurs |
+| Bench supply | 3.3 V, 50 mA limit | First power-up |
+
+## Appendix B: Register values we ended up with
+
+```c
+#define CLK_DIV        0x00   /* no division: core at 48 MHz */
+#define I2C_TIMING     0x10420F13   /* 100 kHz standard mode, 48 MHz kernel clock */
+#define RADIO_FREQ     868300000UL
+#define RADIO_BITRATE  50000
+#define RADIO_DEV      25000
+#define RADIO_TXPOWER  14      /* dBm; do not exceed 14 in the lab */
+#define SLEEP_WAKE_S   600     /* ten minutes between samples */
+```
+
+## Appendix C: Lessons for Rev D
+
+1. Pull the TCXO enable low in hardware, not with a bodge wire.
+2. Add a pi-match footprint so the antenna can be tuned.
+3. Key the SWD header so it cannot be mirrored.
+4. Switch the soil divider from the start; never let a measurement circuit run all day.
+5. Reserve a footprint for a larger bulk capacitor, in case brown-out under transmit remains.
+6. Print the I2C addresses of every sensor on the silkscreen, including the alternate address.
+
+Calla pointed out that three of those six cost less than a coffee to fix and would have saved us nearly four days. We agreed to add a short "bring-up review" to the Rev D schematic checklist.
+
+## Appendix D: Who to ask
+
+| Topic | Person |
+|---|---|
+| Power rails, battery, solar input | Priya |
+| Radio, antenna, matching | Calla |
+| Firmware, debugger, I2C drivers | Imre |
+| Assembly house contact and part substitutions | Imre, with a copy to Priya |

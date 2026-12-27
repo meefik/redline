@@ -1,0 +1,190 @@
+# Protocol LP-47: Two-Step Extraction and Microplate Quantitation of Chitinase-Like Activity from Frozen Larval Midgut
+
+**Revision:** 6.2 (supersedes 6.1, which mis-stated the DTT volume in step 4.3)
+**Applies to:** Rearing room B, bench 3 and the 4 degree C cold cabinet (asset tag CC-0912)
+**Approximate wall time:** 5 h 40 min for a plate of 24 samples in triplicate
+
+> Revision 6.2 changes the incubation temperature in section 6 from 37 to 34 degrees C. Do not use plates prepared under 6.1 for comparisons; the substrate hydrolyses about 1.4 times faster at 37.
+
+## 1. Scope and hazards
+
+This protocol quantifies chitinolytic activity in midgut homogenates of *Tenebrio*-like beetle larvae (strain `TB-Lmk`, generation F11 or later) using the fluorogenic substrate 4-methylumbelliferyl N,N'-diacetyl-beta-chitobioside, abbreviated **MUF-(GlcNAc)2** below. It does not measure total protein turnover and cannot be used with chitin-containing homogenates unless the clearing spin in step 3.5 is doubled.
+
+Hazards, by reagent:
+
+- **Sodium azide** (0.02 % in the storage buffer): toxic; never pour down a sink with copper plumbing, and note that bench 3 has a copper drain.
+- **Dithiothreitol (DTT)**: malodorous, mild irritant. Weigh in the fume hood (hood 2 only; hood 1 has an unresolved airflow fault logged as FM-2209).
+- **Trichloroacetic acid** (stop solution component in section 7): corrosive. Wear the thick nitrile gloves, not the thin ones.
+- Liquid nitrogen is used for snap-freezing of dissected tissue. Eye protection is mandatory; the Dewar lid on the 10 L flask (serial 88-3141) sticks and requires two hands.
+
+## 2. Materials
+
+### 2.1 Reagents and stock solutions
+
+| Reagent | Supplier / cat. no. | Stock conc. | Working conc. | Storage | Max age |
+|---|---|---|---|---|---|
+| MUF-(GlcNAc)2 | Corvane Bio, CB-40318 | 5.0 mM in DMSO | 50 uM | -20 C, dark | 4 months |
+| 4-Methylumbelliferone (std) | Corvane Bio, CB-40001 | 10.0 mM in DMSO | 0.1 - 25 uM | -20 C, dark | 6 months |
+| Sodium acetate buffer, pH 5.2 | in-house, recipe 2.2 | 1.0 M | 100 mM | 4 C | 3 weeks |
+| Extraction buffer (EB) | in-house, recipe 2.3 | 5x | 1x | 4 C | 1 week, add DTT fresh |
+| DTT | Marrow Chem, MC-D0632 | 1.0 M in water | 2 mM | -20 C | 2 months |
+| Protease inhibitor cocktail (PIC) | Sable Scientific, SS-PIC-EDTAfree | 100x | 1x | -20 C | per label |
+| Glycine-NaOH stop buffer, pH 10.7 | in-house | 0.5 M | 0.25 M final | room temp | 2 months |
+| BSA fraction V (for standards) | Marrow Chem, MC-B0049 | 2.0 mg/mL | 0.05 - 1.0 mg/mL | 4 C | 1 month |
+| Bradford reagent | Hallam Diagnostics, HD-BR-500 | ready to use | 1x | 4 C, dark | per label |
+
+### 2.2 Sodium acetate buffer, pH 5.2 (1.0 M, 500 mL)
+
+1. Dissolve 41.02 g sodium acetate (anhydrous) in about 400 mL of 18.2 megohm water.
+2. Titrate to pH 5.20 with glacial acetic acid. Expect roughly 3.1 mL, but this varies with the lot; trust the meter, calibrated that day at pH 4.01 and 7.00.
+3. Make up to 500 mL in a volumetric flask. Filter through 0.22 micrometre PES. Record the final pH at 25 C and, if you have time, again at 4 C; the shift is usually +0.04.
+
+### 2.3 Extraction buffer, 5x (100 mL)
+
+| Component | Mass or volume | Final in 1x |
+|---|---|---|
+| Tris base | 3.03 g | 50 mM |
+| NaCl | 4.38 g | 150 mM |
+| EDTA disodium dihydrate | 0.186 g | 1 mM |
+| Triton X-100 (10 % w/v stock) | 5.0 mL | 0.1 % |
+| Sodium azide | 0.10 g | 0.02 % |
+| Water | to 100 mL | |
+
+Adjust to pH 7.6 with 6 M HCl before making up the volume. The 5x buffer will look faintly cloudy at 4 C; this clears at room temperature and is not a sign of contamination, though if it fails to clear after 20 minutes it should be discarded.
+
+### 2.4 Equipment
+
+- Microplate reader with fluorescence at excitation 360 nm / emission 450 nm (Verrin Alta-96 or equivalent; gain 62 on the Alta)
+- Black 96-well flat-bottom plates, non-binding surface (Gerwin 3915 or equivalent)
+- Refrigerated microcentrifuge, rotor holding 1.5 mL tubes (Hesper 5430R, rotor FA-45-30-11)
+- Bead mill, 2 mL tube adapter (Kōryo BM-24), 1.4 mm ceramic beads
+- Dry bath or incubator calibrated to 34.0 +/- 0.3 C
+- Multichannel pipette, 20-200 uL range; reservoirs, 25 mL
+
+## 3. Tissue collection and homogenisation
+
+### 3.1 Dissection
+
+1. Select final-instar larvae of body mass 118 to 164 mg. Weigh ten from each batch to the nearest 0.1 mg before starting and record the mean in the log sheet (form LP47-A).
+2. Chill larvae on ice for 8 minutes. Do not exceed 15 minutes; torpor beyond that shifts the gut enzyme profile in a manner we have measured but not explained.
+3. Under the stereomicroscope (magnification 12x), cut the cuticle laterally from the posterior, lift the midgut free of the Malpighian tubules, and discard the hindgut and foregut at the pyloric constriction.
+4. Place one midgut per pre-weighed 2 mL tube containing four ceramic beads. Cap and drop immediately into liquid nitrogen.
+5. Weigh the frozen tube again and compute the tissue mass. Typical range: 3.2 to 6.9 mg.
+
+> **Tip.** Dissect no more than eight larvae per cycle. Beyond that, the time between the first chilling and the last snap-freeze exceeds 45 minutes, and the first-in samples become systematically different from the last-in ones. The cause is probably residual feeding behaviour; the data are in `LP47_order_effect_2024-03.csv`.
+
+### 3.2 Reagent preparation for the day
+
+Prepare **1x EB complete** fresh. For 10 mL:
+
+- 2.0 mL of 5x EB
+- 0.10 mL of 100x PIC
+- 0.020 mL of 1.0 M DTT
+- 7.88 mL water
+
+Keep on ice. Revision 6.1 gave the DTT volume as 0.20 mL, which is ten times too high and was a typographical error. Plates prepared under that error show depressed activity by about 18 % and should be flagged in the database as `dtt_10x`.
+
+### 3.3 Homogenisation
+
+1. Add 20 uL of 1x EB complete per milligram of tissue (so a 5.0 mg midgut gets 100 uL), to the nearest 5 uL.
+2. Mill at 4500 oscillations per minute for 2 x 30 s, with 60 s on ice between cycles.
+3. Visually check that no pale fragments remain. If so, add another 30 s.
+
+### 3.4 Extraction
+
+1. Incubate homogenates on a rotating mixer in the cold cabinet for 25 min.
+2. Transfer the entire volume (not the beads) into a clean 1.5 mL tube.
+
+### 3.5 Clarification
+
+Spin at 14,000 x g for 12 min at 4 C. Collect the supernatant, taking care not to disturb the lipid layer at the top; reserve 10 uL for protein determination and keep the rest on ice. Samples may be stored at -80 C for at most 3 months; avoid more than one freeze-thaw.
+
+## 4. Protein determination
+
+Bradford assay in a clear 96-well plate:
+
+1. Prepare BSA standards at 0.05, 0.10, 0.20, 0.40, 0.60, 0.80 and 1.00 mg/mL by diluting the 2.0 mg/mL stock in 1x EB (without DTT or PIC, which interfere).
+2. Dilute each sample 1:10 in 1x EB.
+3. Add 5 uL standard or diluted sample and 250 uL Bradford reagent per well; incubate 8 min at room temperature; read at 595 nm.
+4. Fit a quadratic through the standards. Reject the run if R^2 is below 0.990 or if the 0.05 mg/mL standard reads below the blank.
+
+Typical protein concentrations are 1.8 to 4.6 mg/mL in the undiluted extract.
+
+## 5. Assay plate layout
+
+Use the layout below. Wells in column 12 are reserved for the standard curve, which has to be on the same plate because the Alta reader's gain drifts about 2 % per hour in its first two hours of warm-up.
+
+| Row | Cols 1-3 | Cols 4-6 | Cols 7-9 | Cols 10-11 | Col 12 |
+|---|---|---|---|---|---|
+| A | S01 | S02 | S03 | blank (EB only) | 0 uM MUF |
+| B | S04 | S05 | S06 | blank (EB only) | 0.1 uM |
+| C | S07 | S08 | S09 | no-enzyme (substrate only) | 0.5 uM |
+| D | S10 | S11 | S12 | no-enzyme (substrate only) | 1.0 uM |
+| E | S13 | S14 | S15 | heat-killed (95 C, 10 min) | 2.5 uM |
+| F | S16 | S17 | S18 | heat-killed (95 C, 10 min) | 5 uM |
+| G | S19 | S20 | S21 | pooled QC sample | 10 uM |
+| H | S22 | S23 | S24 | pooled QC sample | 25 uM |
+
+The pooled QC sample is a mixture of equal volumes of eight randomly chosen extracts from the previous run; its coefficient of variation across the last 31 plates was 6.8 %, and a plate is rejected if QC activity falls outside 0.82 to 1.18 times the running mean.
+
+## 6. Enzyme reaction
+
+1. Dilute each extract in 100 mM sodium acetate, pH 5.2, so that its protein concentration is 0.25 mg/mL. Diluted extracts must be used within 30 minutes.
+2. Add 40 uL of diluted extract per well (10 ug protein).
+3. Pre-warm the plate to 34.0 C for 5 minutes.
+4. Start the reaction by adding 10 uL of 250 uM MUF-(GlcNAc)2 in 100 mM sodium acetate, giving 50 uM final. Use the multichannel pipette, tip depth 2 mm, and add column by column at 10 s intervals so that the stop times can be matched.
+5. Incubate at 34.0 C for exactly 30 min.
+
+### Timing table
+
+| Step | Clock offset (min) | Duration (min) | Notes |
+|---|---|---|---|
+| Pre-warm | -5 | 5 | cover plate with sealing film |
+| Substrate addition, col 1 | 0:00 | -- | start timer |
+| Substrate addition, col 12 | 1:50 | -- | 10 s per column |
+| Stop, col 1 | 30:00 | -- | see section 7 |
+| Stop, col 12 | 31:50 | -- | |
+| Plate settle | 32 | 3 | in the dark |
+| Read | 35 | 2 | gain 62, 10 flashes per well |
+
+## 7. Stopping and reading
+
+1. Add 150 uL of 0.5 M glycine-NaOH, pH 10.7, to each well, at the same 10 s interval as in step 6.4. The high pH both quenches the enzyme and converts the released 4-methylumbelliferone to its fluorescent phenolate form.
+2. Tap the plate lightly. Wait 3 minutes in the dark.
+3. Read fluorescence at 360/450 nm.
+
+## 8. Calculation
+
+Subtract the mean of the no-enzyme wells from every sample well. Convert fluorescence to picomoles of MUF using the slope of the standard curve (linear below 10 uM; above that, use the quadratic fit and flag the plate). Specific activity is:
+
+`SA = (pmol MUF) / (t_min x protein_ug)`
+
+reported in pmol per minute per microgram. Typical values:
+
+| Larval group | n | Mean SA (pmol/min/ug) | SD | Range |
+|---|---|---|---|---|
+| Control diet, day 4 | 24 | 14.6 | 3.1 | 9.0 - 21.4 |
+| Control diet, day 9 | 24 | 22.9 | 4.7 | 14.2 - 33.0 |
+| Chitin-supplemented, day 9 | 24 | 41.3 | 8.2 | 25.8 - 58.7 |
+| Starved 48 h | 16 | 6.4 | 2.0 | 3.1 - 10.5 |
+
+For a sample whose triplicate CV exceeds 15 % remove the outlier well only if it deviates from the other two by more than 25 %; otherwise rerun the sample.
+
+## 9. Troubleshooting
+
+- **High blank fluorescence (above 8 % of the 0.5 uM standard).** Usually MUF contamination of the substrate stock from repeated freeze-thaw. Make fresh working aliquots in 20 uL portions.
+- **Standard curve flattens above 10 uM.** Inner-filter effect; dilute the top two standards or reduce the volume per well to 150 uL total.
+- **Right-hand columns read higher than left-hand ones.** Edge evaporation during incubation. Seal with film, and check that the incubator is not blowing air directly at the plate.
+- **QC drifts upward over a week.** The DTT stock is oxidising. Check its age; the 1.0 M stock in water should be replaced every 2 months.
+- **No activity in any well.** Check that the sodium azide was not mistakenly added to the *assay* buffer; azide at 0.02 % is tolerated in the extraction buffer only because it is diluted more than 40-fold, and a plate where it was added directly shows less than 3 % of normal activity.
+
+## 10. Records and sign-off
+
+| Item | Location | Retention |
+|---|---|---|
+| Raw plate reads (`.xlsx`) | `/lab-share/lp47/raw/YYYY-MM/` | 5 years |
+| Log sheet LP47-A | bench folder, then scanned | 2 years |
+| Reagent lot numbers | Reagent register tab 3 | 5 years |
+| QC chart | [QC dashboard](https://intranet.example/lp47/qc) | permanent |
+
+Operators must initial each section on the log sheet. A second operator countersigns sections 4, 6 and 7 if the plate is intended for publication. Questions about this protocol go to the bench 3 supervisor, not to the vendor.

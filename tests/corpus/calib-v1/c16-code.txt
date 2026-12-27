@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+#
+# tidewrack-rotate.sh - rotate and verify nightly snapshot archives for the
+# Tidewrack fileserver at the Marrowgate depot.
+#
+# The script keeps a rolling set of compressed tar archives:
+#   * daily   : the last 7 nights
+#   * weekly  : the last 5 Sundays
+#   * monthly : the first night of each of the last 12 months
+#
+# Archives are produced elsewhere (by the vendor agent) into $INBOX as
+# tidewrack-YYYYMMDD-HHMM.tar.zst together with a .sha256 sidecar. This
+# script validates them, files them into the right tier, and prunes.
+#
+# Exit codes:
+#   0  everything fine
+#   1  usage or configuration error
+#   2  at least one archive failed verification (quarantined)
+#   3  could not acquire the lock (another run in progress)
+#   4  disk space below the safety floor
+
+set -Eeuo pipefail
+shopt -s nullglob
+
+readonly PROGRAM="${0##*/}"
+readonly VERSION="2.4.1"
+
+# ---------------------------------------------------------------------------
+# Defaults, overridable from /etc/tidewrack/rotate.conf or the environment
+# ---------------------------------------------------------------------------
+INBOX="${TIDEWRACK_INBOX:-/srv/tidewrack/inbox}"
+VAULT="${TIDEWRACK_VAULT:-/srv/tidewrack/vault}"
+QUARANTINE="${TIDEWRACK_QUARANTINE:-/srv/tidewrack/quarantine}"
+LOCKFILE="${TIDEWRACK_LOCK:-/run/tidewrack-rotate.lock}"
+KEEP_DAILY=7
+KEEP_WEEKLY=5
+KEEP_MONTHLY=12
+MIN_FREE_GIB=40
+DRY_RUN=0
+VERBOSE=0
+NOTIFY_ADDR=""
+
+CONF="/etc/tidewrack/rotate.conf"
+if [[ -r "$CONF" ]]; then
+  # shellcheck source=/dev/null
+  source "$CONF"
+fi
+
+# ---------------------------------------------------------------------------
+# Logging helpers
+# ---------------------------------------------------------------------------
+log()  { printf '%s [%s] %s\n' "$(date -u +%FT%TZ)" "$PROGRAM" "$*" >&2; }
+vlog() { (( VERBOSE )) && log "$@" || true; }
+die()  { local code="$1"; shift; log "FATAL: $*"; exit "$code"; }
+
+usage() {
+  cat <<EOF
+Usage: $PROGRAM [options]
+
+Options:
+  -n, --dry-run         show what would happen, change nothing
+  -v, --verbose         chatty output
+  -i, --inbox DIR       directory where new archives arrive (default: $INBOX)
+  -d, --vault DIR       directory holding the tiers (default: $VAULT)
+  -m, --notify ADDR     mail a summary to ADDR when something is quarantined
+  -h, --help            this text
+      --version         print version and exit
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# Argument parsing
+# ---------------------------------------------------------------------------
+while (( $# )); do
+  case "$1" in
+    -n|--dry-run) DRY_RUN=1 ;;
+    -v|--verbose) VERBOSE=1 ;;
+    -i|--inbox)   INBOX="${2:?missing value for $1}"; shift ;;
+    -d|--vault)   VAULT="${2:?missing value for $1}"; shift ;;
+    -m|--notify)  NOTIFY_ADDR="${2:?missing value for $1}"; shift ;;
+    -h|--help)    usage; exit 0 ;;
+    --version)    echo "$PROGRAM $VERSION"; exit 0 ;;
+    *) usage >&2; die 1 "unknown option: $1" ;;
+  esac
+  shift
+done
+
+[[ -d "$INBOX" ]] || die 1 "inbox does not exist: $INBOX"
+[[ -d "$VAULT" ]] || die 1 "vault does not exist: $VAULT"
+
+# run CMD...: execute unless this is a dry run
+run() {
+  if (( DRY_RUN )); then
+    log "DRY: $*"
+  else
+    "$@"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Locking: flock on fd 9 so a crashed run never leaves a stale lock behind
+# ---------------------------------------------------------------------------
+exec 9>"$LOCKFILE" || die 1 "cannot open lock file $LOCKFILE"
+if ! flock -n 9; then
+  die 3 "another rotation is already running"
+fi
+
+TMPDIR_WORK="$(mktemp -d "${TMPDIR:-/tmp}/tidewrack.XXXXXX")"
+cleanup() {
+  local rc=$?
+  rm -rf -- "$TMPDIR_WORK"
+  (( rc != 0 )) && log "exiting with status $rc"
+  return $rc
+}
+trap cleanup EXIT
+trap 'die 1 "interrupted"' INT TERM
+
+declare -a QUARANTINED=()
+declare -A FILED=()      # tier -> count of archives filed this run
+
+# ---------------------------------------------------------------------------
+# Free-space guard. df reports 1K blocks; convert to GiB with integer math.
+# ---------------------------------------------------------------------------
+check_free_space() {
+  local avail_kib avail_gib
+  avail_kib="$(df --output=avail -k "$VAULT" | tail -n 1 | tr -d ' ')"
+  avail_gib=$(( avail_kib / 1024 / 1024 ))
+  vlog "vault has ${avail_gib} GiB free (floor ${MIN_FREE_GIB})"
+  if (( avail_gib < MIN_FREE_GIB )); then
+    die 4 "only ${avail_gib} GiB free in $VAULT, floor is ${MIN_FREE_GIB}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Parse a timestamp out of an archive name. Prints "YYYYMMDD HHMM" or fails.
+# ---------------------------------------------------------------------------
+parse_stamp() {
+  local base="${1##*/}"
+  if [[ "$base" =~ ^tidewrack-([0-9]{8})-([0-9]{4})\.tar\.zst$ ]]; then
+    printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  else
+    return 1
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Verify an archive: checksum sidecar must match, and zstd must be able to
+# decompress the stream end to end (we test, not extract).
+# ---------------------------------------------------------------------------
+verify_archive() {
+  local archive="$1" sidecar="${1}.sha256"
+  local expected actual
+
+  [[ -s "$sidecar" ]] || { log "no checksum sidecar for $archive"; return 1; }
+
+  expected="$(awk '{print $1; exit}' "$sidecar")"
+  actual="$(sha256sum -- "$archive" | awk '{print $1}')"
+  if [[ "$expected" != "$actual" ]]; then
+    log "checksum mismatch for $archive (expected ${expected:0:12}..., got ${actual:0:12}...)"
+    return 1
+  fi
+
+  if ! zstd -q -t -- "$archive"; then
+    log "zstd integrity test failed for $archive"
+    return 1
+  fi
+
+  # A healthy snapshot always contains the manifest at the top of the tarball.
+  if ! tar --zstd -tf "$archive" 2>/dev/null | grep -qx 'MANIFEST.json'; then
+    log "manifest missing in $archive"
+    return 1
+  fi
+  return 0
+}
+
+quarantine() {
+  local archive="$1"
+  QUARANTINED+=("${archive##*/}")
+  run mkdir -p -- "$QUARANTINE"
+  run mv -- "$archive" "$QUARANTINE/"
+  [[ -e "${archive}.sha256" ]] && run mv -- "${archive}.sha256" "$QUARANTINE/"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# Decide which tiers a verified archive belongs to. Every archive lands in
+# daily/. Sundays also land in weekly/, the 1st of a month in monthly/.
+# Hard links keep the extra tiers free: same inode, three names.
+# ---------------------------------------------------------------------------
+file_archive() {
+  local archive="$1" ymd hm dow dom
+  read -r ymd hm < <(parse_stamp "$archive")
+  dow="$(date -u -d "${ymd:0:4}-${ymd:4:2}-${ymd:6:2}" +%u)"   # 1=Mon .. 7=Sun
+  dom="${ymd:6:2}"
+
+  local tier
+  for tier in daily weekly monthly; do
+    run mkdir -p -- "$VAULT/$tier"
+  done
+
+  local name="${archive##*/}"
+  run mv -- "$archive" "$VAULT/daily/$name"
+  run mv -- "${archive}.sha256" "$VAULT/daily/$name.sha256"
+  FILED[daily]=$(( ${FILED[daily]:-0} + 1 ))
+
+  if [[ "$dow" == 7 ]]; then
+    run ln -f -- "$VAULT/daily/$name" "$VAULT/weekly/$name"
+    run ln -f -- "$VAULT/daily/$name.sha256" "$VAULT/weekly/$name.sha256"
+    FILED[weekly]=$(( ${FILED[weekly]:-0} + 1 ))
+  fi
+
+  if [[ "$dom" == "01" ]]; then
+    run ln -f -- "$VAULT/daily/$name" "$VAULT/monthly/$name"
+    run ln -f -- "$VAULT/daily/$name.sha256" "$VAULT/monthly/$name.sha256"
+    FILED[monthly]=$(( ${FILED[monthly]:-0} + 1 ))
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# prune TIER KEEP: delete all but the newest KEEP archives in a tier. Names
+# sort chronologically thanks to the YYYYMMDD-HHMM stamp, so plain sort works.
+# ---------------------------------------------------------------------------
+prune() {
+  local tier="$1" keep="$2"
+  local dir="$VAULT/$tier"
+  [[ -d "$dir" ]] || return 0
+
+  local -a files=( "$dir"/tidewrack-*.tar.zst )
+  local total=${#files[@]}
+  (( total > keep )) || { vlog "$tier: $total archives, nothing to prune"; return 0; }
+
+  local -a sorted
+  mapfile -t sorted < <(printf '%s\n' "${files[@]}" | sort)
+
+  local drop=$(( total - keep )) i
+  for (( i = 0; i < drop; i++ )); do
+    log "pruning $tier/${sorted[i]##*/}"
+    run rm -f -- "${sorted[i]}" "${sorted[i]}.sha256"
+  done
+}
+
+send_summary() {
+  [[ -n "$NOTIFY_ADDR" && ${#QUARANTINED[@]} -gt 0 ]] || return 0
+  local body="$TMPDIR_WORK/summary.txt"
+  {
+    echo "Tidewrack rotation on $(hostname -f) quarantined ${#QUARANTINED[@]} archive(s):"
+    printf '  - %s\n' "${QUARANTINED[@]}"
+    echo
+    echo "Quarantine directory: $QUARANTINE"
+  } > "$body"
+  if command -v mail >/dev/null 2>&1; then
+    run mail -s "[tidewrack] quarantined archives on $(hostname -s)" "$NOTIFY_ADDR" < "$body"
+  else
+    log "mail(1) not installed; summary left at $body is lost on exit"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+main() {
+  check_free_space
+
+  local -a incoming=( "$INBOX"/tidewrack-*.tar.zst )
+  log "found ${#incoming[@]} archive(s) in $INBOX"
+
+  local archive
+  for archive in "${incoming[@]}"; do
+    if ! parse_stamp "$archive" >/dev/null; then
+      log "skipping oddly named file: ${archive##*/}"
+      continue
+    fi
+    if verify_archive "$archive"; then
+      vlog "verified ${archive##*/}"
+      file_archive "$archive"
+    else
+      quarantine "$archive"
+    fi
+  done
+
+  prune daily   "$KEEP_DAILY"
+  prune weekly  "$KEEP_WEEKLY"
+  prune monthly "$KEEP_MONTHLY"
+
+  log "filed: daily=${FILED[daily]:-0} weekly=${FILED[weekly]:-0} monthly=${FILED[monthly]:-0}"
+  send_summary
+
+  if (( ${#QUARANTINED[@]} > 0 )); then
+    exit 2
+  fi
+}
+
+main "$@"

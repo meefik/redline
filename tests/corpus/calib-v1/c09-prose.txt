@@ -1,0 +1,69 @@
+IN THE COURT OF APPEAL OF THE STATE OF NORTHMARCH
+
+Brackenridge Mutual Insurance Company, Appellant,
+
+v.
+
+Thornquist Orchard Cooperative, Respondent.
+
+No. CA-2026-0418
+
+Argued 4 September 2026. Decided 20 November 2026.
+
+Before Justice Ombretta Valdivieso, writing for the court, with Justices Raymond Etheridge-Cole and Sunita Banerjea concurring.
+
+OPINION
+
+Valdivieso, J.
+
+This appeal asks whether an insurer that issued a policy of crop insurance to an agricultural cooperative may refuse to pay for the loss of an apple harvest on the ground that the cooperative failed to give notice of the loss "promptly," when the policy defines no period and the cooperative gave notice nineteen days after a frost. The trial court held that the insurer was bound to pay. We affirm, though on narrower grounds than those on which the trial court relied.
+
+I. BACKGROUND
+
+The facts are not in dispute. The respondent, Thornquist Orchard Cooperative, is an association of fourteen family growers in the Lindqvist Valley who pool their fruit for sale. In the spring of 2024 the cooperative bought a policy from the appellant, Brackenridge Mutual Insurance Company, covering the loss of its apple crop to frost, hail and wind between the first of April and the thirtieth of October. The premium was $61,400, and the limit was $1.2 million.
+
+Section 9(b) of the policy, headed "Duties After Loss," provides that the insured shall "give prompt notice to us of any loss, and in no event later than the end of the policy period." The word "prompt" is not defined. Section 14 provides that the insurer may deny a claim if the insured "fails to comply with the conditions of this policy and the failure prejudices our ability to investigate."
+
+On the night of 17 April, a hard frost struck the valley during the bloom. The cooperative's manager, Linnea Thornquist-Vance, inspected the orchards the following morning and observed blossoms that were blackened at the centre. She testified that she did not then know whether the damage would be serious, because apple trees bear far more blossoms than they can carry to fruit, and growers customarily wait to see how many set before assessing a loss. By the first week of May, it became clear that the set was less than a third of a normal year. On 6 May, nineteen days after the frost, she telephoned the insurer's claims line and later confirmed the claim in writing.
+
+The insurer sent an adjuster, who inspected the orchards on 14 May and again at harvest. The adjuster's report, which is in the record, states that the damage was consistent with a frost of the date given, that the loss was within the cause covered by the policy, and that the delay had not made it impossible to measure the loss, since blossoms and early fruitlets remained on the trees on the date of inspection. The insurer nonetheless denied the claim on 2 June, on the sole ground that notice was not "prompt." The cooperative sued, and the trial court, after a bench trial, entered judgment for $847,000, being the established loss less the deductible.
+
+II. STANDARD OF REVIEW
+
+The interpretation of an insurance contract is a question of law, which we review without deference to the trial court. Findings of fact, including a finding as to whether the insurer was prejudiced, are reviewed for clear error.
+
+III. DISCUSSION
+
+A. The meaning of "prompt"
+
+The insurer contends that "prompt" means "without unreasonable delay" and that a nineteen-day delay is unreasonable as a matter of law, especially where the cooperative had a calendar of frost dates and a manager who recognised the danger the morning after. The cooperative responds that the term is ambiguous and that an ambiguity in an insurance contract must be construed against the party that drafted it.
+
+We agree with the insurer on the first point and with the cooperative on the second, and the reconciliation of the two is the whole of this case. A word need not be defined to be understood. In ordinary speech, "prompt" implies a lack of delay that is measured against the circumstances. A person who notices a smell of gas and telephones the utility a week later has not acted promptly, even though no number of days is written anywhere. But the fact that a word takes its meaning from circumstances means that it cannot be applied without looking at them. The word does not fix a number of days. It states a standard, and a standard of this kind is ordinarily applied by the finder of fact.
+
+The insurer urges us to adopt a bright-line rule, under which any delay beyond fourteen days is presumptively unreasonable. It cites several decisions from other jurisdictions in which courts have been willing to say so. We decline. The insurer chose the word and could have chosen a number. It is not for this court to supply, after a loss, a period that the drafter did not write into a document it prepared and sold. Where an insurer wants a deadline, it may state one, and a deadline that is clearly stated will be enforced according to its terms.
+
+B. The circumstances of this case
+
+Under the standard we have described, the question is whether the cooperative acted with reasonable speed, given what it knew and what a reasonable grower in its position would have known. The trial court found that it did. It found, on testimony that the insurer did not rebut, that the extent of frost damage to apple blossoms cannot be judged for two to three weeks because the tree sheds its unviable blossoms in a drop that comes after petal fall. It found that a grower who reported every cold night would, in a valley where such nights are common in April, be reporting a loss that did not occur. And it found that the cooperative gave notice within days of learning that the damage was real.
+
+These findings are supported by the record, and we see no clear error in them. The insurer's own adjuster conceded on cross-examination that he would not have been able to give an estimate of loss on 18 April. A notice given on a date when no loss could yet be known is a notice of an apprehension, not of a claim. We hold that the duty to give prompt notice of a loss arises when a reasonable insured would know that a loss has occurred, and not before.
+
+C. Prejudice
+
+The trial court reached its result partly on a second ground, namely that even if notice was late the insurer could not show that the delay prejudiced it. We agree, and we emphasise it because it independently supports the judgment. Section 14 of the policy permits denial only where a failure of compliance "prejudices our ability to investigate." The insurer has not shown it. Its adjuster found the blossoms and fruitlets still on the trees, was able to photograph them, and was able to compare them with trees in a neighbouring orchard that had not been affected. The insurer points to no piece of evidence that was lost, no witness who could no longer be found, and no measurement that could not be made. It points only to the passage of nineteen days. That is a delay, but delay is not prejudice, and the policy by its own terms requires the second.
+
+The insurer argues that prejudice should be presumed whenever notice is late, because it is difficult for an insurer to prove what it never had the chance to see. The argument has some force as a matter of policy, but it cannot prevail against the plain words of section 14. The parties agreed that prejudice would be the test. An insurer that wanted a presumption could have written one.
+
+D. The insurer's remaining arguments
+
+The insurer also contends that the trial court erred in admitting the testimony of a professor of horticulture on the timing of bloom drop, because the professor had not examined the cooperative's orchards. We review the admission of expert testimony for abuse of discretion and find none. The testimony concerned the biology of apple trees in general and was offered to explain a pattern, not to establish the extent of the cooperative's loss, which the adjuster's own findings had already established.
+
+Finally, the insurer challenges the amount of the judgment. Its argument is that the trial court should have reduced the award by the value of fruit that the cooperative later sold at a premium price. This argument was not raised at trial and is waived.
+
+IV. CONCLUSION
+
+We hold that where a crop insurance policy requires "prompt" notice of a loss and defines no period, the duty to give notice arises when a reasonable insured would know that a loss has occurred, and that notice given within a reasonable time thereafter satisfies the condition. We hold further that, under a policy permitting denial only where a failure of compliance prejudices the insurer's ability to investigate, an insurer that identifies no loss of evidence and no impediment to its inquiry has not shown prejudice.
+
+The judgment of the trial court is AFFIRMED. The respondent shall recover its costs on appeal.
+
+It is so ordered.

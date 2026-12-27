@@ -1,0 +1,268 @@
+-- Migration 0047: subscription ledger, usage views and proration functions
+--
+-- Target: PostgreSQL 15 or later.
+-- Author: billing platform team
+--
+-- This migration introduces the tables that record what each account owes for
+-- a billing period, a pair of views that summarise usage for the invoicing job
+-- and for the customer dashboard, and two functions that compute prorated
+-- charges when a plan changes in the middle of a period.
+--
+-- It is written to be run once inside a transaction. The down migration is at
+-- the bottom of the file and is safe to run as long as no invoice has been
+-- issued from the new tables.
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '120s';
+
+-- ---------------------------------------------------------------------------
+-- Enumerations
+-- ---------------------------------------------------------------------------
+
+CREATE TYPE billing_interval AS ENUM ('month', 'quarter', 'year');
+
+CREATE TYPE ledger_entry_kind AS ENUM (
+    'plan_charge',
+    'usage_charge',
+    'proration_credit',
+    'proration_charge',
+    'adjustment',
+    'tax'
+);
+
+-- ---------------------------------------------------------------------------
+-- Plans and subscriptions
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE plan (
+    plan_id          integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    code             text        NOT NULL UNIQUE,
+    display_name     text        NOT NULL,
+    interval         billing_interval NOT NULL DEFAULT 'month',
+    base_price_cents bigint      NOT NULL CHECK (base_price_cents >= 0),
+    included_units   integer     NOT NULL DEFAULT 0 CHECK (included_units >= 0),
+    overage_cents    integer     NOT NULL DEFAULT 0 CHECK (overage_cents >= 0),
+    retired_at       timestamptz,
+    CONSTRAINT plan_code_format CHECK (code ~ '^[a-z][a-z0-9_]{2,31}$')
+);
+
+COMMENT ON TABLE plan IS 'Catalogue of purchasable plans. Rows are never deleted, only retired.';
+COMMENT ON COLUMN plan.overage_cents IS 'Price of each unit beyond included_units, in minor currency units.';
+
+CREATE TABLE subscription (
+    subscription_id  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id       bigint      NOT NULL,
+    plan_id          integer     NOT NULL REFERENCES plan (plan_id),
+    started_at       timestamptz NOT NULL,
+    period_start     timestamptz NOT NULL,
+    period_end       timestamptz NOT NULL,
+    cancelled_at     timestamptz,
+    CONSTRAINT subscription_period_order CHECK (period_end > period_start)
+);
+
+CREATE INDEX subscription_account_idx ON subscription (account_id);
+CREATE UNIQUE INDEX subscription_one_active_per_account
+    ON subscription (account_id)
+    WHERE cancelled_at IS NULL;
+
+-- ---------------------------------------------------------------------------
+-- Usage and ledger
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE usage_event (
+    usage_id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    subscription_id  bigint      NOT NULL REFERENCES subscription (subscription_id),
+    occurred_at      timestamptz NOT NULL,
+    units            integer     NOT NULL CHECK (units > 0),
+    source           text        NOT NULL DEFAULT 'api',
+    dedupe_key       text,
+    UNIQUE (subscription_id, dedupe_key)
+);
+
+CREATE INDEX usage_event_sub_time_idx ON usage_event (subscription_id, occurred_at);
+
+CREATE TABLE ledger_entry (
+    entry_id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    subscription_id  bigint            NOT NULL REFERENCES subscription (subscription_id),
+    kind             ledger_entry_kind NOT NULL,
+    amount_cents     bigint            NOT NULL,
+    period_start     timestamptz       NOT NULL,
+    period_end       timestamptz       NOT NULL,
+    memo             text,
+    created_at       timestamptz       NOT NULL DEFAULT now(),
+    CONSTRAINT ledger_sign_matches_kind CHECK (
+        (kind = 'proration_credit' AND amount_cents <= 0)
+        OR (kind <> 'proration_credit')
+    )
+);
+
+CREATE INDEX ledger_entry_period_idx ON ledger_entry (subscription_id, period_start);
+
+-- ---------------------------------------------------------------------------
+-- Functions
+-- ---------------------------------------------------------------------------
+
+-- Fraction of a billing period that remains at a given instant, between 0 and
+-- 1. Instants outside the period are clamped so callers need not guard them.
+CREATE OR REPLACE FUNCTION period_remaining_fraction(
+    p_start timestamptz,
+    p_end   timestamptz,
+    p_at    timestamptz
+) RETURNS numeric
+LANGUAGE sql
+IMMUTABLE
+STRICT
+AS $$
+    SELECT CASE
+        WHEN p_end <= p_start THEN 0::numeric
+        WHEN p_at <= p_start  THEN 1::numeric
+        WHEN p_at >= p_end    THEN 0::numeric
+        ELSE EXTRACT(EPOCH FROM (p_end - p_at))
+           / EXTRACT(EPOCH FROM (p_end - p_start))
+    END;
+$$;
+
+-- Computes the two ledger lines for switching plans part-way through a period:
+-- a credit for the unused part of the old plan and a charge for the same part of
+-- the new one. Amounts are rounded half away from zero to whole cents, and the
+-- credit is computed first so that rounding never favours the customer twice.
+CREATE OR REPLACE FUNCTION prorate_plan_change(
+    p_subscription_id bigint,
+    p_new_plan_id     integer,
+    p_effective_at    timestamptz DEFAULT now()
+) RETURNS TABLE (kind ledger_entry_kind, amount_cents bigint, memo text)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_sub        subscription%ROWTYPE;
+    v_old_plan   plan%ROWTYPE;
+    v_new_plan   plan%ROWTYPE;
+    v_fraction   numeric;
+    v_credit     bigint;
+    v_charge     bigint;
+BEGIN
+    SELECT * INTO v_sub FROM subscription
+     WHERE subscription_id = p_subscription_id
+       AND cancelled_at IS NULL
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'subscription % is missing or cancelled', p_subscription_id
+            USING ERRCODE = 'no_data_found';
+    END IF;
+
+    SELECT * INTO v_old_plan FROM plan WHERE plan_id = v_sub.plan_id;
+    SELECT * INTO v_new_plan FROM plan WHERE plan_id = p_new_plan_id AND retired_at IS NULL;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'plan % does not exist or is retired', p_new_plan_id
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+
+    v_fraction := period_remaining_fraction(v_sub.period_start, v_sub.period_end, p_effective_at);
+    v_credit   := -round(v_old_plan.base_price_cents * v_fraction)::bigint;
+    v_charge   :=  round(v_new_plan.base_price_cents * v_fraction)::bigint;
+
+    RETURN QUERY VALUES
+        ('proration_credit'::ledger_entry_kind, v_credit,
+         format('unused %s of %s', to_char(v_fraction * 100, 'FM990.0') || '%', v_old_plan.code)),
+        ('proration_charge'::ledger_entry_kind, v_charge,
+         format('remaining %s of %s', to_char(v_fraction * 100, 'FM990.0') || '%', v_new_plan.code));
+END;
+$$;
+
+-- Applies a plan change: writes the proration lines and moves the subscription.
+CREATE OR REPLACE FUNCTION apply_plan_change(
+    p_subscription_id bigint,
+    p_new_plan_id     integer,
+    p_effective_at    timestamptz DEFAULT now()
+) RETURNS integer
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_period_start timestamptz;
+    v_period_end   timestamptz;
+    v_rows         integer;
+BEGIN
+    SELECT period_start, period_end INTO v_period_start, v_period_end
+      FROM subscription WHERE subscription_id = p_subscription_id;
+
+    INSERT INTO ledger_entry (subscription_id, kind, amount_cents, period_start, period_end, memo)
+    SELECT p_subscription_id, p.kind, p.amount_cents, v_period_start, v_period_end, p.memo
+      FROM prorate_plan_change(p_subscription_id, p_new_plan_id, p_effective_at) AS p
+     WHERE p.amount_cents <> 0;
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+
+    UPDATE subscription SET plan_id = p_new_plan_id WHERE subscription_id = p_subscription_id;
+    RETURN v_rows;
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Views
+-- ---------------------------------------------------------------------------
+
+-- Units used by each subscription in its current period, and the overage cost.
+CREATE VIEW current_period_usage AS
+SELECT s.subscription_id,
+       s.account_id,
+       p.code                                   AS plan_code,
+       s.period_start,
+       s.period_end,
+       COALESCE(SUM(u.units), 0)                AS units_used,
+       p.included_units,
+       GREATEST(COALESCE(SUM(u.units), 0) - p.included_units, 0) AS units_over,
+       GREATEST(COALESCE(SUM(u.units), 0) - p.included_units, 0)
+           * p.overage_cents                    AS overage_cents
+  FROM subscription s
+  JOIN plan p ON p.plan_id = s.plan_id
+  LEFT JOIN usage_event u
+         ON u.subscription_id = s.subscription_id
+        AND u.occurred_at >= s.period_start
+        AND u.occurred_at <  s.period_end
+ WHERE s.cancelled_at IS NULL
+ GROUP BY s.subscription_id, s.account_id, p.code,
+          s.period_start, s.period_end, p.included_units, p.overage_cents;
+
+-- Running balance per subscription, used by the invoicing job.
+CREATE VIEW ledger_balance AS
+SELECT l.subscription_id,
+       l.period_start,
+       SUM(l.amount_cents)                                           AS balance_cents,
+       SUM(l.amount_cents) FILTER (WHERE l.kind = 'plan_charge')      AS plan_cents,
+       SUM(l.amount_cents) FILTER (WHERE l.kind = 'usage_charge')     AS usage_cents,
+       SUM(l.amount_cents) FILTER (WHERE l.kind IN ('proration_credit', 'proration_charge'))
+                                                                     AS proration_cents,
+       COUNT(*)                                                      AS entry_count
+  FROM ledger_entry l
+ GROUP BY l.subscription_id, l.period_start;
+
+-- ---------------------------------------------------------------------------
+-- Seed data for the plan catalogue
+-- ---------------------------------------------------------------------------
+
+INSERT INTO plan (code, display_name, interval, base_price_cents, included_units, overage_cents)
+VALUES ('starter',  'Starter',  'month',   1900,   1000, 3),
+       ('growth',   'Growth',   'month',   7900,  10000, 2),
+       ('scale',    'Scale',    'month',  29900, 100000, 1),
+       ('annual_g', 'Growth, billed yearly', 'year', 79000, 120000, 2);
+
+COMMIT;
+
+-- ---------------------------------------------------------------------------
+-- Down migration (run manually, and only before the first invoice is issued)
+-- ---------------------------------------------------------------------------
+--
+-- BEGIN;
+-- DROP VIEW IF EXISTS ledger_balance;
+-- DROP VIEW IF EXISTS current_period_usage;
+-- DROP FUNCTION IF EXISTS apply_plan_change(bigint, integer, timestamptz);
+-- DROP FUNCTION IF EXISTS prorate_plan_change(bigint, integer, timestamptz);
+-- DROP FUNCTION IF EXISTS period_remaining_fraction(timestamptz, timestamptz, timestamptz);
+-- DROP TABLE IF EXISTS ledger_entry;
+-- DROP TABLE IF EXISTS usage_event;
+-- DROP TABLE IF EXISTS subscription;
+-- DROP TABLE IF EXISTS plan;
+-- DROP TYPE IF EXISTS ledger_entry_kind;
+-- DROP TYPE IF EXISTS billing_interval;
+-- COMMIT;

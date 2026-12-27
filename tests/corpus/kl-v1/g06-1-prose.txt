@@ -1,0 +1,103 @@
+Post-mortem: the Thursday write stall on the Halvorsen object tier, 14 March
+
+Status: final. Author: Ottilie Brandvold, storage reliability. Reviewed by Nasrin Pell and Kofi Adeyemi-Roth. Customer-visible duration: 3 hours 52 minutes of elevated write latency, of which 71 minutes were hard failures for roughly 6.4 percent of PUT requests in the eu-north-2 region.
+
+Summary
+
+On the afternoon of 14 March the object tier that fronts the Halvorsen archive started refusing writes. Nothing was down in the sense our dashboards understand: every daemon was running, every health probe answered in under nine milliseconds, and the disks were at 38 percent. What had happened is that a background job we had never thought of as part of the write path took a lock that the write path needed, and the job held it for far longer than anyone had designed for, because a kernel upgrade six weeks earlier had quietly changed how long a certain syscall takes on our oldest chassis. Three separate decisions, each reasonable when it was made, lined up. This document walks through them in order, then through what we did badly during the incident, which was mostly looking in the wrong place for ninety minutes.
+
+Background you need
+
+The tier is a set of 212 storage nodes, grouped into placement groups of nine. A PUT lands on a gateway, which hashes the object key to a group, and then sends the body to all nine members; seven acknowledgements commit it. Each node keeps objects in an append-only segment file, 512 MiB at a time, and an index in a small embedded key-value store that lives on a separate NVMe namespace. When a segment fills it is sealed, and a compactor later rewrites sealed segments whose live fraction has dropped below 55 percent.
+
+The compactor is where the story starts. To rewrite a segment it needs to know no reader is mid-way through it, so it takes the per-node index lock in exclusive mode for the short window in which it swaps the segment pointer. Design intent: tens of microseconds. The lock is a plain reader-writer lock; writers who are waiting block new readers, which is the standard behaviour and also the thing that bit us.
+
+Timeline (all times UTC, from the gateway and node journals, cross-checked against the pager)
+
+13:02:11. Compactor on node hv-n-0147 selects segment 0x2b9e for rewrite. It is one of the old-chassis nodes, a 2019 generation with a different NVMe controller from the rest of the fleet.
+
+13:02:11.4. Compactor opens the replacement segment with O_DIRECT and calls fallocate to reserve 512 MiB. On every newer node this returns in about 0.6 ms. The log line reads:
+
+    compactor[4417]: seg=2b9e alloc=536870912 took=612us
+
+13:02:11.4 to 13:02:58. The compactor copies live objects. This part is slow by design and holds no locks.
+
+13:02:58.3. Compactor takes the index lock exclusively to swap the pointer, and before releasing it, calls a function we call finalize_segment. finalize_segment issues an fsync on the new segment's directory entry. On kernel 6.1.x this was a no-op in our configuration because the directory sat on a filesystem mounted with a journal commit interval that had already flushed it. On the 6.6 kernel that all nodes received between 27 January and 2 February, the same fsync waits for the full journal commit. On the old-chassis controller, with its firmware 3.1.0 write cache disabled by a vendor advisory we followed in November, that commit takes between 1.8 and 4.1 seconds when the queue is deep.
+
+13:03:02. The index lock is still held. Gateway PUTs to any group containing hv-n-0147 now wait on the node's write handler, which wants the lock in shared mode. They queue behind the compactor, because writer preference blocks new readers.
+
+13:03:09. First hard failures. The gateway has a 5 second per-node deadline; it treats a node that misses the deadline as a failed replica. This is fine when one node in nine is slow. It is not fine, as we found out, when the failure is correlated.
+
+13:03:30. Pager does not fire. The alert for write error rate has a 5 minute window and a threshold of 8 percent. We were at 2.3 percent.
+
+13:11 to 13:40. Fifteen more compactors across the fleet start their finalize step. The compaction scheduler is deliberately staggered, but it staggers by node, not by placement group, and by bad luck 31 percent of the groups in the busiest keyspace had two or more members in compaction at once. A group with three nodes stalled cannot reach seven acknowledgements.
+
+13:44:20. Pager fires for the first time: gw-put-p99 above 6 s for 5 minutes. The on-call engineer, Teodor Vance, acknowledges at 13:46.
+
+13:46 to 14:21. This is the part we are least proud of. The p99 alert made Teodor suspect the network, because the last three latency incidents had been network. He pulled TCP retransmit counters on the gateways (flat), checked the top-of-rack switch counters for the 10.44.0.0/16 aggregation (clean), and asked the network team to look at an LACP flap that turned out to be from a maintenance window the week before. Nobody looked at a single storage node until 14:21, when Nasrin Pell, joining the call, said that nine out of nine acknowledgements being slow was not a network shape and asked for a stack dump from any node.
+
+14:23. First stack dump, from hv-n-0147, in which 61 threads were parked in rwsem_down_read_failed and one thread was in jbd2_log_wait_commit, called from fsync, called from finalize_segment. Kofi Adeyemi-Roth recognised the shape within a minute.
+
+14:31. Mitigation one: pause the compaction scheduler fleet-wide using the existing control flag. We expected an immediate recovery. It did not come, because compactions already in flight still held their locks and there were 19 of them, and because the gateways had by then marked 44 nodes as suspect and were sending reads and writes elsewhere, which pushed the remaining nodes into their own queue limits.
+
+14:52. Mitigation two: we cleared the suspect marks by restarting the gateway health-state cache, a blunt action that we should have had a command for. Write p99 fell from 9.1 s to 2.2 s.
+
+15:30. The last in-flight compactions finish. p99 reaches 340 ms, which was our normal.
+
+16:54. We declared the incident closed after a full hour of normal behaviour. The 71 minutes of hard failures ran from 13:03 to 14:52, intermittently, with the worst stretch between 14:02 and 14:48.
+
+Root cause chain
+
+Looking only at the proximate cause, you would say: the compactor held a lock across an fsync. That is true and it is the least interesting link. The full chain, from the bottom:
+
+1. A kernel upgrade changed the semantics of directory fsync for our mount options, from effectively free to waiting for a journal commit. Nothing in the release notes we read mentioned it. It was visible in a changelog entry about jbd2 commit batching which none of us would have connected to this.
+
+2. The old-chassis controller with write cache off turned a commit that takes milliseconds on new hardware into one that takes seconds. This chassis generation is 9 percent of the fleet. We had a ticket from December to replace it, priority P3.
+
+3. The compactor performs finalize_segment while holding the index lock. The reason is a historical one: an early bug in which a crash between swap and fsync left a pointer to an empty directory entry. The fix at the time was to put the fsync inside the lock. The comment above it says "cheap, do not move", which was true in 2021.
+
+4. Writer-preference rwlock semantics mean one slow writer stalls all readers on the node, including the PUT handler, which needs the lock in shared mode only to look up a key before writing.
+
+5. The scheduler staggers by node and not by placement group, so correlated stalls inside one group were possible and, with 212 nodes and nine-member groups, rather likely under load.
+
+6. The gateway treats a missed per-node deadline as a replica failure with no distinction between a node that is dead and a node that is slow, so correlated slowness produced correlated failure marks, which reduced capacity, which produced more slowness.
+
+7. The alert thresholds were tuned against the failure we had had before, which was a sudden crash of a few nodes, and not against the failure we got, which was a smooth ramp that stayed under 8 percent for the first forty minutes.
+
+What went well
+
+The gateway's refusal to retry indefinitely meant clients saw errors rather than hanging connections, and the three largest clients, who all have backoff, recovered by themselves once we were healthy. No data was lost or corrupted. We verified this on 15 March by reading back every object written between 13:00 and 15:30 whose PUT had returned success, which was 1,904,266 objects, and comparing checksums against the clients' own manifests where they had them (1,211,088 did, all matched) and against the nine-way replicas where they did not.
+
+What went badly
+
+Ninety-eight minutes passed between the first hard failure and the first look at a storage node. We had a runbook for network incidents that begins with TCP counters and no corresponding page for storage-side stalls. The on-call engineer followed the runbook he had.
+
+There was no way to ask a node which of its locks were held and for how long without attaching a debugger. The stack dump at 14:23 was obtained by hand with gdb, and took eight minutes to arrange.
+
+The scheduler pause flag only prevents new compactions; it does not interrupt running ones. We knew this and had not written it down.
+
+Action items
+
+Move finalize_segment's directory fsync out of the locked region, and replace the guarantee it provided with a two-phase swap: write the new pointer to a staging slot, fsync, then flip the slot under the lock. Owner: Kofi. Target: 28 March. Done 26 March, in review at the time of writing.
+
+Add a lock-held-time histogram to the node's metrics endpoint, with a default alert at p99 above 50 ms for the index lock. Owner: Ottilie.
+
+Change the compaction scheduler to stagger by placement group, with a hard cap of one compacting member per group. Owner: Nasrin. A side effect: total compaction throughput drops by about 11 percent on a busy day; we judged that acceptable and will watch the garbage ratio.
+
+Teach the gateway to distinguish slow from dead: a node that answers health probes but misses data deadlines is marked slow, which reduces its share of new writes but does not remove it from the group's quorum count. Owner: Teodor. This one is larger and has no date yet.
+
+Pull the old-chassis replacement forward from P3. Procurement says 41 nodes, 6 weeks.
+
+Write the storage-side stall runbook page, beginning with a node stack dump and the lock histogram, and ending with how to interrupt a running compaction. Owner: Teodor, who volunteered, with the dry remark that he would at least know what it ought to say.
+
+Re-tune the write error rate alert to fire on a rate-of-change of 1 percent in ten minutes in addition to the absolute threshold.
+
+Appendix: the log lines that would have told us
+
+Looking back, the earliest unmistakable signal was in the node journal at 13:03:02, which we did not read until 14:25:
+
+    index[hv-n-0147]: lock wait shared t=3.9s holder=compactor/4417
+    index[hv-n-0147]: lock wait shared t=4.4s holder=compactor/4417
+    put-handler: deadline exceeded key=7f3a..c1 grp=g-0836 peer-acks=6/9
+
+and then, a few hundred lines later, the compactor itself saying, in its own log, that finalize had taken 3,812 ms against a documented budget of 2 ms. That line had been going to the journal, at a rate of about thirty an hour, since 2 February. Nobody was reading it, because it was an INFO.

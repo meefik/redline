@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Modulo ``schedario``: strumenti per normalizzare e indicizzare testi italiani.
+
+Il modulo nasce per ripulire gli appunti degli archivisti dell'Istituto
+Pavesi-Ronchetti: trascrizioni con apostrofi tipografici, abbreviazioni
+d'epoca ("sig.ra", "ill.mo") e sillabazioni spezzate a fine riga.
+
+Uso da riga di comando::
+
+    python3 schedario.py indice appunti.txt --min-frequenza 2 --top 15
+    python3 schedario.py pulisci appunti.txt > appunti_puliti.txt
+"""
+
+import argparse
+import re
+import sys
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+
+# Abbreviazioni da espandere prima della segmentazione in frasi.
+ABBREVIAZIONI: Dict[str, str] = {
+    "sig.ra": "signora",
+    "sig.": "signor",
+    "dott.ssa": "dottoressa",
+    "dott.": "dottor",
+    "ill.mo": "illustrissimo",
+    "ill.ma": "illustrissima",
+    "pag.": "pagina",
+    "cfr.": "confronta",
+    "ecc.": "eccetera",
+}
+
+# Parole troppo comuni per essere utili in un indice analitico.
+PAROLE_VUOTE = frozenset(
+    """a ad al allo alla alle agli ai anche che chi ci col come con cui da dal
+    dallo dalla dei del dell della delle degli di e ed era erano essere ha hanno
+    i il in io la le lo lui lei ma me mi ne nel nella non o per più quel questa
+    questo se si sono su sul sulla tra tu un una uno vi""".split()
+)
+
+# Gli apostrofi tipografici vanno ricondotti a quello ASCII, altrimenti
+# "l’archivio" e "l'archivio" risulterebbero parole diverse.
+APOSTROFI = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "`": "'"})
+
+RE_SILLABAZIONE = re.compile(r"(\w+)-\n(\w+)")
+RE_SPAZI = re.compile(r"[ \t]+")
+RE_PAROLA = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?", re.UNICODE)
+RE_FINE_FRASE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ\"«])")
+
+
+@dataclass
+class Occorrenza:
+    """Posizione di una parola nel testo: numero di riga e di colonna (da 1)."""
+
+    riga: int
+    colonna: int
+
+
+@dataclass
+class VoceIndice:
+    """Una voce dell'indice analitico: lemma grezzo, frequenza e posizioni."""
+
+    parola: str
+    frequenza: int = 0
+    posizioni: List[Occorrenza] = field(default_factory=list)
+
+    def aggiungi(self, riga: int, colonna: int) -> None:
+        self.frequenza += 1
+        self.posizioni.append(Occorrenza(riga, colonna))
+
+    def righe_distinte(self) -> List[int]:
+        # Un lemma ripetuto sulla stessa riga conta una volta sola nel rinvio.
+        return sorted({p.riga for p in self.posizioni})
+
+
+def rimuovi_accenti(testo: str) -> str:
+    """Toglie i segni diacritici, ma lascia intatta la distinzione e/è.
+
+    Per l'ordinamento alfabetico dell'indice ci serve una chiave priva di
+    accenti; il testo mostrato all'utente, invece, resta quello originale.
+    """
+    scomposto = unicodedata.normalize("NFD", testo)
+    return "".join(c for c in scomposto if unicodedata.category(c) != "Mn")
+
+
+def ricomponi_sillabazioni(testo: str) -> str:
+    """Riunisce le parole spezzate con il trattino a fine riga.
+
+    Attenzione: "dopo-\\nguerra" diventa "dopoguerra", ma questo e' il
+    comportamento voluto solo se la seconda parte inizia in minuscolo;
+    con la maiuscola il trattino e' quasi certamente un segno d'autore.
+    """
+
+    def sostituisci(m: re.Match) -> str:
+        prima, dopo = m.group(1), m.group(2)
+        if dopo[0].isupper():
+            return f"{prima}-\n{dopo}"
+        return prima + dopo
+
+    return RE_SILLABAZIONE.sub(sostituisci, testo)
+
+
+def espandi_abbreviazioni(testo: str) -> str:
+    """Espande le abbreviazioni note, rispettando la maiuscola iniziale."""
+    # Si parte dalle chiavi piu' lunghe: "sig.ra" deve battere "sig.".
+    for sigla in sorted(ABBREVIAZIONI, key=len, reverse=True):
+        modello = re.compile(r"(?<!\w)" + re.escape(sigla), re.IGNORECASE)
+
+        def rimpiazza(m: re.Match, estesa: str = ABBREVIAZIONI[sigla]) -> str:
+            originale = m.group(0)
+            if originale[0].isupper():
+                return estesa[0].upper() + estesa[1:]
+            return estesa
+
+        testo = modello.sub(rimpiazza, testo)
+    return testo
+
+
+def pulisci_testo(testo: str) -> str:
+    """Pipeline completa di pulizia, nell'ordine in cui i passi si compongono."""
+    testo = testo.translate(APOSTROFI)
+    testo = unicodedata.normalize("NFC", testo)
+    testo = ricomponi_sillabazioni(testo)
+    testo = espandi_abbreviazioni(testo)
+    righe = [RE_SPAZI.sub(" ", r).strip() for r in testo.splitlines()]
+    # Piu' di una riga vuota consecutiva e' quasi sempre un residuo della
+    # scansione; ne teniamo al massimo una.
+    risultato: List[str] = []
+    vuote = 0
+    for r in righe:
+        vuote = vuote + 1 if not r else 0
+        if vuote <= 1:
+            risultato.append(r)
+    return "\n".join(risultato).strip() + "\n"
+
+
+def segmenta_frasi(testo: str) -> List[str]:
+    """Divide un testo gia' pulito in frasi, senza dipendere da librerie esterne."""
+    frasi: List[str] = []
+    for blocco in re.split(r"\n\s*\n", testo):
+        blocco = " ".join(blocco.split())
+        if not blocco:
+            continue
+        frasi.extend(f for f in RE_FINE_FRASE.split(blocco) if f)
+    return frasi
+
+
+def estrai_parole(testo: str) -> Iterator[Tuple[int, int, str]]:
+    """Genera (riga, colonna, parola minuscola) per ogni parola del testo."""
+    for n_riga, riga in enumerate(testo.splitlines(), start=1):
+        for m in RE_PAROLA.finditer(riga):
+            yield n_riga, m.start() + 1, m.group(0).lower()
+
+
+def costruisci_indice(
+    testo: str,
+    min_frequenza: int = 1,
+    parole_vuote: Optional[Iterable[str]] = None,
+    lunghezza_minima: int = 3,
+) -> Dict[str, VoceIndice]:
+    """Costruisce l'indice analitico, scartando parole vuote e troppo brevi.
+
+    La parola con apostrofo ("l'archivio") viene scomposta: l'articolo cade
+    e resta il sostantivo, che e' quello che interessa a chi consulta.
+    """
+    escluse = set(PAROLE_VUOTE if parole_vuote is None else parole_vuote)
+    indice: Dict[str, VoceIndice] = {}
+    for riga, colonna, parola in estrai_parole(testo):
+        if "'" in parola:
+            articolo, _, parola = parola.partition("'")
+            colonna += len(articolo) + 1
+        if len(parola) < lunghezza_minima or parola in escluse:
+            continue
+        voce = indice.setdefault(parola, VoceIndice(parola))
+        voce.aggiungi(riga, colonna)
+    return {k: v for k, v in indice.items() if v.frequenza >= min_frequenza}
+
+
+def ordina_indice(indice: Dict[str, VoceIndice]) -> List[VoceIndice]:
+    """Ordine alfabetico senza accenti; a parita' decide la forma originale."""
+    return sorted(indice.values(), key=lambda v: (rimuovi_accenti(v.parola), v.parola))
+
+
+def parole_piu_frequenti(indice: Dict[str, VoceIndice], n: int) -> List[Tuple[str, int]]:
+    contatore = Counter({k: v.frequenza for k, v in indice.items()})
+    # most_common non e' stabile rispetto all'alfabeto: lo rendiamo tale.
+    candidati = contatore.most_common()
+    candidati.sort(key=lambda kv: (-kv[1], rimuovi_accenti(kv[0])))
+    return candidati[:n]
+
+
+def formatta_voce(voce: VoceIndice, larghezza: int = 72) -> str:
+    """Una riga per voce: lemma, puntini di guida e numeri di riga."""
+    righe = ", ".join(str(r) for r in voce.righe_distinte())
+    testa = f"{voce.parola} ({voce.frequenza})"
+    puntini = max(3, larghezza - len(testa) - len(righe) - 2)
+    return f"{testa} {'.' * puntini} {righe}"
+
+
+def leggi_file(percorso: str) -> str:
+    # Gli appunti sono in UTF-8, ma alcuni file storici arrivano da Windows.
+    for codifica in ("utf-8", "cp1252"):
+        try:
+            with open(percorso, encoding=codifica) as f:
+                return f.read()
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"impossibile decodificare {percorso}")
+
+
+def principale(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Strumenti per gli appunti d'archivio.")
+    sotto = parser.add_subparsers(dest="comando", required=True)
+
+    p_indice = sotto.add_parser("indice", help="stampa l'indice analitico")
+    p_indice.add_argument("file")
+    p_indice.add_argument("--min-frequenza", type=int, default=1)
+    p_indice.add_argument("--top", type=int, default=0, help="mostra solo le N piu' frequenti")
+
+    p_pulisci = sotto.add_parser("pulisci", help="normalizza il testo")
+    p_pulisci.add_argument("file")
+
+    args = parser.parse_args(argv)
+    try:
+        testo = leggi_file(args.file)
+    except (OSError, ValueError) as errore:
+        print(f"errore: {errore}", file=sys.stderr)
+        return 2
+
+    if args.comando == "pulisci":
+        sys.stdout.write(pulisci_testo(testo))
+        return 0
+
+    indice = costruisci_indice(pulisci_testo(testo), min_frequenza=args.min_frequenza)
+    if args.top > 0:
+        for parola, freq in parole_piu_frequenti(indice, args.top):
+            print(f"{freq:5d}  {parola}")
+    else:
+        for voce in ordina_indice(indice):
+            print(formatta_voce(voce))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(principale())

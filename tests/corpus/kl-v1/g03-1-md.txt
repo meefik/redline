@@ -1,0 +1,182 @@
+# Guide d'utilisation de Cartulaire 4.2 / Guia do usuário do Cartulaire 4.2
+
+> Cartulaire est un gestionnaire de fiches de terrain pour les géomètres, les botanistes et les inspecteurs de ponts. *Cartulaire é um gerenciador de fichas de campo para topógrafos, botânicos e inspetores de pontes.* Version du document : 4.2.7, révision du 14 novembre.
+
+## 1. Installation et premier lancement
+
+Cartulaire fonctionne sur Linux (glibc 2.31 ou plus récente), sur Windows 10 et sur macOS 12. Le paquet pèse 148 Mo, dont 96 Mo de fonds de carte hors ligne pour la région Occitanie ; les autres régions se téléchargent à la demande.
+
+1. Téléchargez l'archive depuis la page [cartulaire.example/telechargements](https://cartulaire.example/telechargements).
+2. Vérifiez l'empreinte avec `sha256sum cartulaire-4.2.7.tar.zst`. Elle doit commencer par `9be4d1`.
+3. Décompressez, puis lancez le binaire :
+
+```bash
+tar --zstd -xf cartulaire-4.2.7.tar.zst
+cd cartulaire-4.2.7
+./cartulaire --profil ~/.cartulaire/terrain --verbeux
+```
+
+Au premier lancement, l'application crée un dossier `~/.cartulaire/terrain` contenant trois sous-dossiers :
+
+- `fiches/` : une fiche par fichier, au format `.cart` (JSON compressé) ;
+  - les fiches supprimées passent dans `fiches/.corbeille/` pendant 30 jours ;
+  - les fiches synchronisées portent un suffixe `~s` dans leur nom ;
+- `fonds/` : les cartes raster et vectorielles ;
+- `journal/` : un fichier texte par jour, utile en cas de plantage.
+
+## 2. Instalação em servidores compartilhados
+
+Se vários colegas usam a mesma máquina, não compartilhem o perfil. Cada pessoa deve ter o seu próprio diretório, apontado pela variável `CARTULAIRE_PERFIL`. Em uma instalação feita para a equipe de Curitiba, por exemplo, usamos um perfil por pessoa dentro de `/srv/campo/`:
+
+```bash
+export CARTULAIRE_PERFIL=/srv/campo/$USER
+mkdir -p "$CARTULAIRE_PERFIL"
+cartulaire --perfil "$CARTULAIRE_PERFIL" --sem-sincronizacao
+```
+
+A opção `--sem-sincronizacao` impede a conexão com o servidor central durante a configuração inicial. Isso é útil quando o perfil ainda não tem certificado, e evita a mensagem de erro `E-4017: relógio do cliente fora da tolerância`.
+
+| Variável                 | Valor padrão          | Efeito                                         |
+|--------------------------|-----------------------|------------------------------------------------|
+| `CARTULAIRE_PERFIL`      | `~/.cartulaire/campo` | diretório do perfil                            |
+| `CARTULAIRE_TOLERANCIA`  | `90`                  | tolerância do relógio, em segundos             |
+| `CARTULAIRE_ALTITUDE`    | `elipsoidal`          | `elipsoidal` ou `geoidal` (modelo EGM96)       |
+| `CARTULAIRE_PROXY`       | vazio                 | URL do proxy HTTP, se a rede exigir            |
+
+## 3. Créer une fiche
+
+Une fiche est l'unité de travail de Cartulaire. Elle contient un **point** (latitude, longitude, altitude), des **champs** typés et, si besoin, des **pièces jointes** (photos, croquis, enregistrements audio de 60 secondes au plus).
+
+### 3.1 Les types de champs
+
+Les champs disponibles sont les suivants :
+
+- `texte` : une ligne, 255 caractères maximum ;
+- `note` : plusieurs lignes, avec mise en forme Markdown simplifiée ;
+- `nombre` : entier ou décimal, avec une unité facultative (`m`, `cm`, `kg/m²`) ;
+- `choix` : une valeur parmi une liste que vous définissez ;
+- `coche` : oui ou non ;
+- `horodatage` : date et heure, en heure locale ou en UTC.
+
+Pour un relevé de ponts, un modèle minimal ressemble à ceci :
+
+```json
+{
+  "modele": "pont-routier-v3",
+  "champs": [
+    {"id": "portee", "type": "nombre", "unite": "m", "obligatoire": true},
+    {"id": "materiau", "type": "choix", "valeurs": ["béton", "acier", "pierre", "mixte"]},
+    {"id": "fissures", "type": "coche"},
+    {"id": "remarques", "type": "note"}
+  ]
+}
+```
+
+> **Attention.** Le champ `id` ne doit contenir ni espace ni accent. `portée` sera refusé ; `portee` est accepté.
+
+### 3.2 Prise de point
+
+Appuyez longuement sur la carte, ou utilisez le raccourci `Ctrl+Maj+P`. Si un récepteur GNSS est connecté, Cartulaire attend que l'erreur estimée tombe sous le seuil configuré (par défaut 2,5 m) avant d'accepter le point. Vous pouvez forcer la prise avec `Alt+Entrée`, mais la fiche sera alors marquée `qualite: "forcee"`.
+
+## 4. Sincronização e conflitos
+
+A sincronização usa o protocolo `cart-sync/2`, que envia somente as diferenças entre duas versões da ficha. Em uma conexão 3G típica, uma ficha com cinco fotos de 400 KB leva cerca de 11 segundos para subir.
+
+### 4.1 Como os conflitos aparecem
+
+Dois colegas podem editar a mesma ficha enquanto estão sem sinal, e isso é normal. Quando ambos sincronizam, o servidor aceita a primeira alteração e devolve a segunda com a marca `conflito`. A ficha aparece então na aba **Pendências**, com um triângulo laranja.
+
+Para resolver, siga estes passos:
+
+1. Abra a ficha e toque em **Comparar versões**.
+2. Cada campo divergente é mostrado em duas colunas: *a sua* e *a do servidor*.
+3. Escolha uma das duas, ou edite manualmente.
+4. Toque em **Concluir**. A ficha volta a ser enviada com o sufixo `~s`.
+
+> Os campos do tipo `nota` são mesclados linha a linha. Os demais tipos exigem uma escolha explícita.
+
+### 4.2 Códigos de retorno
+
+| Código   | Significado                                  | O que fazer                                   |
+|----------|----------------------------------------------|-----------------------------------------------|
+| `S-200`  | Ficha aceita                                 | nada                                          |
+| `S-409`  | Conflito de versão                           | resolver na aba **Pendências**                |
+| `S-413`  | Anexo maior que 12 MB                        | reduzir a foto (veja a seção 6)               |
+| `S-429`  | Muitas requisições em um minuto              | aguardar 60 segundos                          |
+| `E-4017` | Relógio do cliente fora da tolerância        | corrigir a hora do dispositivo                |
+
+## 5. Exporter vos données
+
+L'export se trouve dans le menu **Fichier > Exporter la sélection**. Quatre formats sont proposés : GeoJSON, CSV, GPX et un format PDF pour l'impression. Le CSV utilise le point-virgule comme séparateur et la virgule comme séparateur décimal, afin de s'ouvrir directement dans un tableur configuré en français.
+
+Pour automatiser l'export, utilisez la ligne de commande :
+
+```bash
+cartulaire export \
+  --profil ~/.cartulaire/terrain \
+  --format geojson \
+  --depuis 2026-03-01 \
+  --filtre 'materiau == "pierre" and fissures' \
+  --sortie ponts-pierre-fissures.geojson
+```
+
+Le filtre accepte les opérateurs `==`, `!=`, `<`, `>`, `and`, `or` et `not`. Les noms de champs ne sont pas entourés de guillemets ; les chaînes le sont.
+
+### 5.1 Conseils pour les gros volumes
+
+- Au-delà de 20 000 fiches, préférez l'export par tranches de mois : `--depuis` et `--jusqua`.
+- L'option `--sans-pieces` ignore les photos, ce qui divise la taille du fichier par dix environ.
+- Le GPX ne conserve que les champs `texte` et `note` : les autres sont perdus.
+
+## 6. Fotos e anexos
+
+Cada ficha aceita até 25 anexos. Para economizar espaço, o Cartulaire reduz automaticamente as fotos para 2048 pixels no lado maior, com qualidade JPEG de 82. Você pode mudar isso em **Preferências > Mídia**.
+
+Se o seu dispositivo tem GPS no próprio sensor da câmera, a posição EXIF é **ignorada** de propósito: o ponto da ficha é sempre o ponto marcado no mapa, nunca o da foto. Essa decisão evita um erro frequente em obras, onde a foto é tirada a 30 metros do ponto de interesse.
+
+### 6.1 Croquis à mão livre
+
+O modo croqui usa uma tela quadriculada de 5 mm. Segure o botão da caneta para fazer uma linha reta, e solte-o para voltar ao traço livre. Os croquis são salvos como SVG, o que os mantém leves, com cerca de 8 KB cada.
+
+## 7. Dépannage
+
+| Symptôme                              | Cause probable                        | Remède                                           |
+|---------------------------------------|---------------------------------------|--------------------------------------------------|
+| La carte reste grise                  | fond non téléchargé                   | **Fonds > Télécharger la région**                |
+| Le point saute de 40 m                | multitrajet près d'un bâtiment        | attendre 30 s, ou s'éloigner du mur              |
+| `E-5502: profil verrouillé`           | une autre instance est ouverte        | supprimer `.verrou` si aucune instance ne tourne |
+| Batterie à plat en trois heures       | récepteur GNSS en mode continu        | **Préférences > Position > Économie**            |
+
+Si le problème persiste, joignez le dernier fichier de `journal/` à votre demande et envoyez-la à `soutien@cartulaire.example`.
+
+## 8. Atalhos de teclado
+
+- `Ctrl+N`: nova ficha
+- `Ctrl+Shift+P`: marcar ponto
+- `Ctrl+K`: busca rápida
+  - digite `#` para filtrar por etiqueta
+  - digite `@` para filtrar por autor
+  - digite `>` para executar um comando, por exemplo `>exportar`
+- `F7`: alternar entre mapa e lista
+- `F9`: sincronizar agora
+
+## 9. Glossaire / Glossário
+
+- **Fonds de carte** / *mapa de fundo* : couche d'arrière-plan affichée sous les points.
+- **Fiche** / *ficha* : enregistrement complet d'un point et de ses champs.
+- **Modèle** / *modelo* : liste de champs réutilisable, par exemple `pont-routier-v3`.
+- **Multitrajet** / *multicaminho* : réflexion du signal GNSS sur une surface, source d'erreurs de position.
+- **Tolérance d'horloge** / *tolerância do relógio* : écart maximal accepté entre l'heure du client et celle du serveur.
+
+## 10. Notes de version 4.2.7
+
+- Correction d'un plantage à l'ouverture de fiches contenant plus de 40 pièces jointes (n° 3318).
+- Corrigido: o filtro `not coche` não reconhecia campos vazios (nº 3341).
+- Nouveau : le raccourci `F9` lance une synchronisation même sans réseau détecté, et signale l'échec en moins de 4 secondes.
+- Novo: o export em PDF agora inclui a escala gráfica, calculada para a latitude da ficha.
+- Les fonds de l'Occitanie ont été mis à jour d'après les orthophotos de l'automne dernier.
+- Removido: o formato `.cart1`, obsoleto desde a versão 3.0. Use `cartulaire migrar` para convertê-lo.
+
+---
+
+*Dernière relecture : 14 novembre, par l'équipe de documentation. / Última revisão: 14 de novembro, pela equipe de documentação.*

@@ -1,0 +1,243 @@
+# The Cartographer's Debt: A Campaign Guide for Four to Six Players
+
+*A tabletop role-playing campaign for characters of levels 3 to 8, using the **Ledger & Lantern** rules (see [Core Rules](#core-rules)). Runs for roughly twelve sessions.*
+
+## Contents
+
+1. [Premise](#premise)
+2. [Core rules used](#core-rules)
+3. [The Town of Pellmarsh](#the-town-of-pellmarsh)
+4. [Adversaries](#adversaries)
+5. [Treasure and Debts](#treasure-and-debts)
+6. [Chapter outline](#chapter-outline)
+7. [Appendix: random tables](#appendix-random-tables)
+
+## Premise
+
+A cartographer named **Ysolde Fenmarrow-Quist** died owing money to eleven people, and the money was not metaphorical. In the last year of her life she sold the same unmapped valley to eleven different buyers, each of whom believes they own the title. The valley, called **Hollow Quain**, does exist. It has just never appeared on a map, because every map Ysolde drew of it *moved*.
+
+The player characters are hired by the executor of her estate, a nervous clerk called **Brannock Teague**, to survey the valley before the eleven buyers arrive. They have **thirty days**. At the end of that time the creditors will descend on Hollow Quain with writs, lawyers and in two cases heavy artillery.
+
+> **Tone.** Wry, bureaucratic, increasingly uncanny. Think surveying as horror. Violence is possible but the best scenes are arguments about boundaries.
+
+### The central secret
+
+Hollow Quain is not a place but a **loan**. The valley was lent to the world, three hundred years ago, by something that lives beneath it, called the **Lessor**. Ysolde discovered the lease and tried to sell it. The Lessor now wants the valley back, with interest, and Ysolde's death was only a down payment.
+
+## Core Rules
+
+Characters use the standard resolution mechanic: roll `2d10 + modifier` against a target number (TN).
+
+| Difficulty | TN | Example |
+|---|---|---|
+| Routine | 8 | Reading a legible map |
+| Tricky | 12 | Triangulating by starlight |
+| Hard | 16 | Arguing with a creditor |
+| Brutal | 20 | Surveying while something watches |
+
+### Survey points (SP)
+
+The campaign adds a custom resource. Each time the party **fixes a landmark** (a successful Tricky navigation roll with a measuring rod, a chain, or an instrument), they earn **1 SP**. Spend SP at the end of each session:
+
+- **1 SP:** Reveal one fact about the Lessor.
+- **2 SP:** Move a creditor's arrival by one day.
+- **3 SP:** Make one stat block in this guide lose 5 hit points permanently ("the ground remembers").
+- **5 SP:** Declare a section of the valley *Surveyed*. Surveyed ground cannot be moved by the Lessor.
+
+## The Town of Pellmarsh
+
+Pellmarsh is the last settlement before the valley, a town of 1,200 that has never recovered from its flood of 1190. It exists mostly to sell boots.
+
+| # | Location | Notes |
+|---|---|---|
+| 1 | The Drowned Ledger (inn) | Run by **Oona Fitchett**, who knows the secret and drinks about it. Beds 3 pegs, soup 1 peg. |
+| 2 | Teague & Daughter, Solicitors | Brannock Teague's office. The daughter is not mentioned and is never present. |
+| 3 | The Surveyor's Rest | A closed shop. Everything inside is labelled in Ysolde's handwriting. |
+| 4 | Boot Row | Forty-one cobblers. Prices fall as you walk uphill. |
+| 5 | The Chain Shed | Public measuring chains, 66 feet each, available for hire. |
+| 6 | St. Aldwyn's | A church with a map instead of a stained-glass window. |
+
+### Notable residents
+
+**Oona Fitchett** (innkeeper)
+- *Motivation:* wants someone else to handle it.
+- *Secret:* Ysolde was her sister.
+- *Voice:* weary, cheerful, never looks at the door.
+
+**Brannock Teague** (executor)
+- *Motivation:* terrified of the creditors.
+- *Secret:* he drafted six of the eleven deeds, knowingly.
+- *Voice:* speaks in subordinate clauses and apologises before each one.
+
+**Mother Esk-Garrity** (priest of St. Aldwyn's)
+- *Motivation:* protect the map-window.
+- *Secret:* the window is the only map of Hollow Quain that has never moved, because it is slowly breaking.
+
+## Adversaries
+
+### Stat block: Lessor's Clerk
+
+*Medium construct, bound to the lease*
+
+| Attribute | Value |
+|---|---|
+| **Armour Class** | 14 (stamped vellum) |
+| **Hit Points** | 52 (8d8 + 16) |
+| **Speed** | 30 ft., climb 20 ft. (along any ruled line) |
+| **STR / DEX / CON** | 12 / 14 / 14 |
+| **INT / WIS / CHA** | 16 / 10 / 8 |
+| **Damage Resistances** | Bludgeoning from non-magical weapons |
+| **Vulnerabilities** | Fire, ink-dissolving acid |
+| **Senses** | Truesight 60 ft. (it sees property lines) |
+| **Challenge** | 4 (1,100 XP) |
+
+**Traits**
+- *Ruled Existence.* The Clerk can only move along straight lines. If it must turn, it spends 10 feet of movement.
+- *Invoice.* At the start of each of its turns, one creature within 30 feet takes 1d6 psychic damage as an "outstanding balance," cumulative while the creature remains within range.
+
+**Actions**
+- *Multiattack.* Two attacks with Ledger-Edge.
+- *Ledger-Edge. Melee Weapon Attack:* +6 to hit, reach 5 ft. *Hit:* 9 (2d6 + 2) slashing damage, and the target is **marked**. A marked creature cannot cross a boundary it did not know existed.
+- *Demand of Payment (Recharge 5-6).* The Clerk names a sum. Each creature in a 20-foot cone makes a **DC 14 Wisdom saving throw**, or must hand over 2d6 pegs (or equivalent), or take 14 (4d6) psychic damage.
+
+### Stat block: Boundary Hounds (pack of 4)
+
+*Small monstrosity, unaligned*
+
+| Attribute | Value |
+|---|---|
+| **Armour Class** | 13 |
+| **Hit Points** | 18 each (4d6 + 4) |
+| **Speed** | 40 ft. |
+| **Skills** | Perception +5, Survival +3 |
+| **Challenge** | 1 (200 XP) each |
+
+*Pack Tactics.* Advantage on attacks against a creature if at least one ally is within 5 feet of it.
+
+*Beat the Bounds.* The hounds can sense a property line within 120 feet. A creature standing on a disputed boundary is **always** the first target.
+
+*Bite.* +4 to hit, 1d8 + 2 piercing. If the target is standing on a boundary, double the damage.
+
+### Stat block: The Lessor (Phase One: the Lien)
+
+*Huge aberration (titanic), lawful neutral*
+
+| Attribute | Value |
+|---|---|
+| **Armour Class** | 18 (natural, unmapped) |
+| **Hit Points** | 310 (20d12 + 180) |
+| **Speed** | 0 ft., burrow 60 ft. |
+| **Saving Throws** | Con +13, Wis +10 |
+| **Immunities** | Poison, charmed, frightened |
+| **Challenge** | 15 (13,000 XP) |
+
+**Legendary Resistance (3/day).** If the Lessor fails a saving throw, it can instead choose to succeed, but it records the cost on the nearest PC's character sheet.
+
+**Interest.** At the start of each round, the Lessor gains **+1 to attack and damage** for every round the combat has lasted. This can be reduced by **Surveyed** ground: every 5 SP spent in this fight cancels one stack.
+
+**Actions**
+- *Foreclosure.* One target within 120 feet makes a **DC 21 Dexterity save** or is swallowed by the ground. They return at the start of the next round, one square away from where they should be.
+- *Repossess (Costs 2 actions).* The Lessor takes an item from a creature within 60 feet. A creature may bargain: roll a Hard (TN 16) Persuasion check to keep it.
+
+## Treasure and Debts
+
+Treasure in this campaign is a **liability** as often as an asset. Use the following table when the party recovers an item from the valley:
+
+| d12 | Item | Value | Debt attached |
+|---|---|---|---|
+| 1 | A lead pencil that never needs sharpening | 40 pegs | None |
+| 2 | Chain of Honest Feet | 300 pegs | A promise to walk the whole valley |
+| 3 | Ysolde's second-best compass | 80 pegs | Points toward unpaid debts |
+| 4 | A bottle of Hollow Quain wine, three centuries old | 500 pegs | Tastes of the creditor |
+| 5 | The Warrant of Egress | 1,000 pegs | Must be served in person |
+| 6 | A pair of boots that remember walking | 200 pegs | Will not walk backwards |
+| 7 | Deed to a tenth of the valley | ? | Disputed by two creditors |
+| 8 | A map of the valley that *stays still* | 2,000 pegs | The Lessor will pursue it |
+| 9 | A theodolite with a small voice | 150 pegs | It negotiates |
+| 10 | A jar of unmixed surveyor's ink | 60 pegs | Cannot be used for lies |
+| 11 | A very long rope | 5 pegs | 400 feet. Ends in a hand. |
+| 12 | The seal of the Lessor | Priceless | See Chapter Twelve |
+
+## Chapter Outline
+
+### Chapters 1 to 3: Arrival (Levels 3 to 4)
+The party meets Teague, investigates Pellmarsh, and enters the valley. Their first survey rolls yield a surprise: the landmarks they fix on day one are missing by day two.
+
+**Key scenes**
+1. The reading of the will, which takes forty minutes and names the party as "witnesses to the arrears."
+2. The first night at the Drowned Ledger, when Oona Fitchett refuses to take their coin.
+3. The Boundary Hounds, chasing the party down Boot Row.
+
+### Chapters 4 to 7: The Creditors Arrive (Levels 5 to 6)
+Three of the eleven creditors reach Pellmarsh early, and each wants the party to survey *their* claim first.
+
+| Creditor | Claim | Wants | Hidden fact |
+|---|---|---|---|
+| Lord Hadley Voss-Marchetti | The Northern Third | A hunting lodge | Secretly bankrupt |
+| The Sisters of Quiet Ink | The Chapel Acre | A scriptorium | Know about the Lessor |
+| Galbraith & Sons, Quarrymen | The Stone Reach | Granite, quickly | Have a crew already inside |
+
+> **GM advice.** Use creditors as pressure, never as villains. The tension is *deadline*, not *evil*. If the table starts hating a creditor, introduce a sympathetic detail on the next appearance.
+
+### Chapters 8 to 11: The Unmapped Valley (Levels 6 to 7)
+The party, now ten days from the deadline, discovers the Chain Shed's missing chain, which turns out to be 66 feet long and 66 feet *wide*, and lies across the valley floor. Walking its length reveals the **three true landmarks**:
+
+- The Stone Pencil (a standing rock with a lead core).
+- The Hall of Meridians (an abandoned survey station).
+- The Lessor's Mouth (a cave, ringed by 11 stones, one for each creditor).
+
+### Chapter 12: The Closing of the Account (Level 8)
+Ysolde is not dead. She is a **line on the map**, and the party can only retrieve her by surveying the Lessor's Mouth and agreeing, on behalf of the valley, to repay.
+
+Three possible endings, depending on how many SP the party has accrued:
+
+1. **Under 12 SP:** The valley returns to the Lessor. Everyone nearby forgets that anyone owned it, including the party.
+2. **12 to 24 SP:** The party negotiates an extension. The valley becomes tenancy-at-will, with the party as "wardens of the premises."
+3. **Over 24 SP:** The party **pays**. It costs one memory per player (chosen by the GM, never by the player). The valley is released, and appears on every map ever drawn, in the same spot.
+
+## Appendix: Random Tables
+
+### What the creditor's lawyer wants (d6)
+
+1. A signature, preferably in blood but ink will do.
+2. A witness who can testify to the day of the week.
+3. A measurement, to the inch, of something not previously measured.
+4. A bribe disguised as a gift of eels.
+5. An apology.
+6. Nothing. He is only here to look at the valley.
+
+### Weather in Hollow Quain (d8)
+
+| Roll | Weather |
+|---|---|
+| 1 | Mist, thick enough to hold a pencil upright |
+| 2 | Rain falling upward, gently |
+| 3 | Clear, cold, and every shadow points north |
+| 4 | Fog that arrives in rectangles |
+| 5 | A warm wind carrying the smell of paper |
+| 6 | Snow, but only on one side of the party |
+| 7 | Silence. No weather at all. Check your watches. |
+| 8 | Sunlight, uncomfortably precise |
+
+### Inline reference for the GM
+
+When a PC attempts to *measure* a landmark, use the inline procedure:
+
+```text
+1. Player declares instrument (chain, rod, theodolite, eyes).
+2. GM sets TN from the table above, +2 if it has already moved once.
+3. On success: award 1 SP and record the bearing in the party's Field Book.
+4. On failure by 5 or more: the landmark is displaced by `1d6 x 10` feet
+   in a random direction, and the Field Book entry is crossed out.
+```
+
+For long surveys, track the party's cumulative displacement with this simple formula, which the GM may keep hidden:
+
+```python
+def drift(sessions_elapsed, sp_banked):
+    # The valley relaxes toward the Lessor by one unit per session,
+    # slowed by one unit for every five surveyed points.
+    return max(0, sessions_elapsed - sp_banked // 5)
+```
+
+> **Final note to the GM.** If the players ask who owns the valley, the correct answer is always "the person standing on it." This is true of Pellmarsh, true of the creditors, and true of the Lessor, and the campaign ends when the players realise it applies to them.

@@ -1,0 +1,189 @@
+# Reproducibility Guide for the Soil Carbon Modelling Project
+
+This guide explains how to rebuild every figure and table in the soil carbon
+manuscript from scratch on a clean machine. If you follow it exactly and a
+number differs from the paper, that is a bug and we want to hear about it.
+
+Last verified: build 118, on a 16-core Linux workstation, in about 3 hours
+40 minutes wall time.
+
+## 1. What is in the repository
+
+```
+soilc/
+  README.md                 short orientation, points here
+  environment.lock          pinned package versions
+  Makefile                  top-level targets
+  data/
+    raw/                    original files, never edited by hand
+    interim/                cleaned intermediates (generated)
+    external/               published data we did not collect
+  src/
+    ingest/                 raw to interim
+    model/                  the carbon pool model
+    analysis/               statistics and plotting
+  config/
+    default.toml            all tunable settings
+    sensitivity.toml        parameter ranges for the sensitivity run
+  results/
+    figures/                generated
+    tables/                 generated
+  checksums.txt             SHA-256 of every file in data/raw
+```
+
+A rule we keep throughout: **raw data are read-only, and everything else
+can be deleted and regenerated.** If you find yourself editing a file in
+`data/raw`, stop.
+
+## 2. Requirements
+
+| Item | Version | Notes |
+|------|---------|-------|
+| Operating system | Linux, kernel 5.15 or newer | macOS works but timings differ |
+| Python | 3.11.x | 3.12 is not tested |
+| Compiler | gfortran 12 | the decomposition model has a Fortran core |
+| Memory | 32 GB | the sensitivity run peaks near 21 GB |
+| Disk | 25 GB free | raw 3.1 GB, interim 9 GB, results 1 GB |
+| Time | about 4 hours | the sensitivity run dominates |
+
+## 3. Set up the environment
+
+```bash
+git clone https://example.org/soilc.git
+cd soilc
+git checkout v2.0-manuscript
+
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install --require-hashes -r environment.lock
+```
+
+The lock file contains hashes, so `pip` refuses any package that differs
+from what we used. Do not run `pip install --upgrade`. If a hash fails, do
+not bypass it; open an issue with the package name and your platform.
+
+### 3.1 Check the data
+
+```bash
+sha256sum -c checksums.txt
+```
+
+Every line must say `OK`. A mismatch usually means a truncated download.
+The raw data (soil cores, climate series, land-use maps) are fetched by
+`make data`, which pulls from the archive listed in `data/README.md` and
+verifies the same checksums.
+
+## 4. Run the pipeline
+
+The top-level `Makefile` has four targets that matter.
+
+| Target | What it does | Typical time |
+|--------|--------------|--------------|
+| `make data` | download and verify raw files | 10 min |
+| `make interim` | clean and align raw data | 25 min |
+| `make model` | run the carbon pool model for all 212 sites | 45 min |
+| `make analysis` | statistics, figures and tables | 2 h 20 min |
+
+Run them in order, or run `make all`. Each target records its inputs'
+checksums and will refuse to run on stale intermediate files. `make clean`
+removes everything except raw data and the environment.
+
+### 4.1 Fixed randomness
+
+Every stochastic step reads its seed from `config/default.toml`:
+
+```toml
+[random]
+seed = 20240611
+bootstrap_resamples = 5000
+sensitivity_samples = 4096
+```
+
+We use a single seeded generator per script and spawn child generators for
+parallel workers, so the result is the same whether you use 2 workers or 16.
+Changing the number of workers must not change any output; our tests check
+this on a small subset (`make test`).
+
+### 4.2 Parallelism
+
+The model run is embarrassingly parallel across sites. Set the number of
+workers with:
+
+```bash
+make model JOBS=12
+```
+
+The default is the number of physical cores. Using more workers than cores
+slows things down because the Fortran core is memory-bound.
+
+## 5. Expected outputs
+
+After `make all` you should have the following. Hashes are listed in
+`results/expected.txt`; here are the headline numbers to compare by eye.
+
+| Result | Value in the paper | Tolerance |
+|--------|--------------------|-----------|
+| Mean topsoil carbon change, 2000 to 2020 | −3.2 % | exact to the printed digit |
+| Share of sites with net loss | 61 % | exact |
+| Estimated turnover time of the slow pool | 142 years | ±1 |
+| Sensitivity: most influential parameter | decomposition rate of the slow pool | same rank |
+
+The figures are made with a fixed backend and fixed fonts. Pixel-identical
+reproduction is not guaranteed across machines, but the underlying tables in
+`results/tables/` are byte-identical on the same platform, and the
+differences across platforms are limited to the last printed digit of
+floating point sums.
+
+## 6. Known sources of drift
+
+If your numbers differ slightly, check this list before reporting a bug.
+
+1. **Compiler version.** Different gfortran releases may reorder
+   floating-point operations. Results agree to about 1e-10 relative, which
+   does not change any printed value.
+2. **Thread counts in linear algebra libraries.** We set
+   `OMP_NUM_THREADS=1` inside the Makefile to remove this; if you have
+   overridden it, unset it.
+3. **Locale.** A non-English locale can change decimal separators when
+   reading some raw files. The ingest scripts set `LC_ALL=C`, but a wrapper
+   that overrides it will break them.
+4. **Time zones.** All timestamps are UTC. Do not edit the scripts to use
+   local time.
+
+## 7. If something fails
+
+| Symptom | Likely cause | What to do |
+|---------|--------------|------------|
+| Checksum mismatch in `data/raw` | partial download | delete the file and rerun `make data` |
+| `ModuleNotFoundError` | wrong environment active | `source .venv/bin/activate` |
+| Fortran core fails to compile | gfortran older than 11 | install gfortran 12 |
+| Out of memory in `make analysis` | fewer than 32 GB | reduce `sensitivity_samples` for a smoke test only |
+| Slightly different bootstrap interval | different seed in config | restore `default.toml` from the tag |
+
+A smoke test that runs in under ten minutes on five sites is available:
+
+```bash
+make smoke
+```
+
+It exercises every stage but produces numbers that are not meant to match
+the paper.
+
+## 8. Archive and citation
+
+The exact version used in the paper is archived with a persistent
+identifier, and the repository tag `v2.0-manuscript` points at the same
+commit. If you build on this work, please cite the archived version, not the
+live repository, since the latter will change.
+
+## 9. Contributing a correction
+
+Open an issue with the output of
+
+```bash
+make doctor
+```
+
+which prints the operating system, compiler and package versions, the
+checksum status, and the seed settings. A report without it is much harder
+to act on.

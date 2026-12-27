@@ -1,0 +1,131 @@
+# Hobbyist Wiki: Building a Reliable Seed-Starting Shelf
+
+*Part of the Allotment Club's shared wiki. Written by Wilhelmina Okafor-Lind, edited by the club's Thursday group. Last substantial revision after the spring of the cold snap.*
+
+Starting seeds indoors is the cheapest way to get a month's head start on the growing season, and one of the easiest ways to lose a whole tray of seedlings to a single bad week. This page describes a small, tidy shelf setup that has worked for the club for four years. It costs less than a decent pair of boots and fits on the wall of a spare room or garage.
+
+## What you are building
+
+A three-tier wire shelf with a grow light over each tier, a timer, a small fan, and a heat mat for the bottom tier. Each tier holds two standard seed trays (about 54 by 28 cm). In total that is six trays, or around 300 modules, which is enough for a large family garden.
+
+```
+ ┌───────────────────────────────┐   <- light 3, 12 cm above the trays
+ │  [tray]  [tray]               │   tier 3: brassicas, lettuce
+ ├───────────────────────────────┤   <- light 2
+ │  [tray]  [tray]               │   tier 2: herbs, flowers
+ ├───────────────────────────────┤   <- light 1
+ │  [tray on heat mat]  [tray]   │   tier 1: tomatoes, peppers
+ └───────────────────────────────┘
+        fan in the corner, timer on the wall
+```
+
+## Shopping list
+
+| Item | Quantity | Approx. cost | Notes |
+|---|---|---|---|
+| Wire shelving unit, 4 tiers, adjustable | 1 | 45 | Use three tiers, keep the fourth as a spare shelf |
+| LED grow lights, 120 cm tube style | 3 | 60 | Full-spectrum, 4000-6500 K |
+| Seed trays with drainage and lids | 6 | 18 | Solid trays go underneath |
+| Heat mat, 50 x 25 cm | 1 | 20 | Thermostat is worth the extra 8 |
+| Mechanical or digital timer | 1 | 9 | 16 hours on, 8 off |
+| Small clip fan | 1 | 12 | Strengthens stems and prevents mould |
+| Seed-starting mix, 40 L | 2 bags | 14 | Fine and low in nutrients, not garden soil |
+| Plastic labels and pencil | - | 3 | Marker fades in water |
+
+## Setting up
+
+1. **Assemble the shelf** on a flat floor. Tighten each corner so it does not rock when you water.
+2. **Hang the lights.** Use small chains or adjustable hooks so that the height can be changed as seedlings grow. Start about 5 cm above the soil.
+3. **Run the cables** to one power strip with a single timer on it. Label the strip so no one unplugs it by accident when vacuuming.
+4. **Place the heat mat** under the tray on the bottom tier. Lay a sheet of thin cardboard underneath so water spills do not reach the mat.
+5. **Set the timer** to 16 hours on and 8 off. Seedlings need a real night; lights that never switch off lead to leggy, stressed plants.
+6. **Put the fan** in a corner on its lowest setting, aimed at the gap beside the trays rather than at them.
+
+## Sowing, step by step
+
+### Before you start
+
+Read the seed packet. It will tell you how deep to sow, how warm to keep the soil and how many weeks before the last frost to begin. Count back from your own last frost date, not the one on the packet.
+
+### Method
+
+- Moisten the seed-starting mix until it holds together in a loose ball but does not drip when squeezed.
+- Fill the modules, tap the tray once on the bench and level the top with a flat hand.
+- Sow two seeds per module for large seeds, a pinch for tiny ones such as lettuce.
+- Cover to the depth on the packet. A rough rule: twice the thickness of the seed.
+- Label every row now. You will not remember later.
+- Slide the tray into its solid carrier, add 1 cm of water to the carrier, and let the mix drink from below for ten minutes. Pour off any excess.
+- Cover the tray with its lid until the first green appears.
+
+### Timing at a glance
+
+| Crop | Weeks before last frost | Soil temp for germination | Days to emerge |
+|---|---|---|---|
+| Tomato | 6-8 | 21-27 C | 5-8 |
+| Pepper | 8-10 | 24-30 C | 8-14 |
+| Cabbage | 6-8 | 15-24 C | 4-7 |
+| Lettuce | 4-6 | 10-18 C | 2-5 |
+| Basil | 6 | 21-27 C | 5-10 |
+| Marigold | 6 | 18-24 C | 4-7 |
+
+## Daily and weekly routine
+
+- **Daily:** Lift the lids and look. Condensation on the inside of a lid is good; a white fuzz on the soil is not. If you see fuzz, remove the lid, increase airflow and let the surface dry slightly.
+- **Water from below** whenever the trays feel light. Never leave water standing for more than an hour.
+- **Raise the lights** as seedlings grow, always keeping them about 5 to 8 cm above the tops.
+- **Thin** to one seedling per module when the first true leaves appear. Snip the extra with scissors rather than pulling, which disturbs the roots of the one you are keeping.
+- **Rotate trays** from the edge of the shelf to the middle weekly, since the edges get less light.
+
+## Feeding and potting on
+
+Seed-starting mix has almost no nutrients, so seedlings that stay in it too long turn pale. When the first true leaves have fully opened, feed once a week with a liquid seaweed or general fertiliser at a quarter of the recommended strength. When roots start showing from the drainage holes, pot on into 9 cm pots of general compost. Tomatoes can be buried deeper, up to the first leaves, because they grow roots along the buried stem.
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Tall, pale, floppy seedlings | Too little light, too far from the lamp | Lower the light, lengthen the day to 16 hours |
+| Seedlings keel over at the base | Damping off (a fungal disease) | Use fresh mix and clean trays; improve airflow; water less |
+| No germination after two weeks | Soil too cold, old seed or sown too deep | Check mat temperature; test seed on damp paper |
+| Yellow lower leaves | Hunger, or overwatering | Start dilute feed; let the surface dry between waterings |
+| Purple tinge on leaves | Cold roots | Raise the mat temperature or move off a cold floor |
+| Fungus gnats | Constantly wet surface | Let the top 1 cm dry; add a sticky trap |
+
+## Hardening off
+
+About ten days before planting out, start taking trays outdoors for an hour in a sheltered spot, then increase by an hour a day. Bring them in at night if frost threatens. Skipping this step is the single most common reason for sunburnt, wilting transplants.
+
+## Safety
+
+- Keep all mains electrics clear of water; use a socket with a residual-current device if you can.
+- Do not stack trays so high that the lights cannot be raised.
+- Heat mats should never be covered with insulating material.
+- Wash your hands after handling seed-starting mix, as it can contain spores.
+
+## Cost and payback
+
+The whole setup cost the club about 200 in the first year. A tray of 36 bought tomato seedlings is around 14; we raise roughly 400 plants a spring, so the shelf has paid for itself before the first fruit. Add the pleasure of choosing your own varieties and the whole thing is something close to a bargain.
+
+## Further reading
+
+Ask at the Thursday meeting for the club's seed catalogue and the folder of germination notes kept by Ottoline. Add your own results to the [[Seed Log]] page so that next year's sowing dates can be tuned.
+
+## Seed log template
+
+Copy this into the [[Seed Log]] page each spring, one row per sowing.
+
+| Date sown | Crop and variety | Trays | Germination rate | Notes |
+|---|---|---|---|---|
+| 02 Mar | Tomato, Gardener's Delight | 1 | 92 percent | Mat set to 24 C |
+| 02 Mar | Pepper, Hungarian Wax | 1 | 61 percent | Slow; two weeks to emerge |
+| 16 Mar | Cabbage, January King | 2 | 97 percent | No lid needed after day four |
+
+### Tips from the Thursday group
+
+- Keep a spare bag of mix sealed in a bin so it is dry and clean when you need it.
+- Sterilise used trays with a weak bleach solution, rinse well, and dry in the sun.
+- Write the sowing date on the label as well as the variety; it answers many questions later.
+
+## Sources of seed
+
+The club orders in bulk each January. Individual members may also swap packets at the first spring meeting; label anything you bring with the year it was packed, because most vegetable seed keeps well for two to four years but onions and parsnips lose vigour fast.

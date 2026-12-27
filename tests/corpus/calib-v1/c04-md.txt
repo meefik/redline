@@ -1,0 +1,152 @@
+# Runbook: Packet Loss on the East Edge Routers
+
+**Service:** `edge-east` (four routers, `er1` to `er4`)
+**Pager rotation:** Network On-Call
+**Last reviewed:** 2 June, by Saoirse Lindqvist
+**When to use this:** the alert `EdgeLossHigh` fires, or customers report slow or dropped connections to east-coast endpoints.
+
+> This runbook assumes you have read access to the routers and can use the `netctl` tool. Anything that changes routing or drains a router is marked **[CHANGE]** and needs a second person on the call.
+
+## 1. Triage in five minutes
+
+Your first goal is not to find the cause. It is to answer three questions quickly:
+
+1. **How wide is it?** One router, one customer, one upstream, or everything?
+2. **How bad is it?** A fraction of a percent, or a large fraction of traffic?
+3. **Is it still getting worse?**
+
+Open the `Edge / Loss` dashboard and note the following in the incident channel:
+
+| Question | Where to look | Write down |
+|---|---|---|
+| Which routers show loss | panel "Loss by router" | e.g. `er2 only` |
+| Loss percentage | panel "Interface drops" | e.g. `4.2 percent in, 0.1 out` |
+| Direction | in versus out series | in or out |
+| Start time | any panel, find the knee | e.g. `14:07` |
+| Recent changes | `netctl changes --since 6h` | PR numbers, if any |
+
+Post this before you do anything else. It takes two minutes and it saves everybody from asking you.
+
+## 2. Decision tree
+
+```text
+Loss on only one router?
+ ├─ yes ── Is it a single interface?
+ │          ├─ yes ── go to section 3 (link problems)
+ │          └─ no  ── go to section 4 (router-wide problems)
+ └─ no  ── Did all routers start losing at once?
+            ├─ yes ── go to section 5 (upstream or DDoS)
+            └─ no  ── go to section 6 (rolling failure)
+```
+
+## 3. Link problems (single interface)
+
+Typical causes: dirty fibre, failing optic, flapping peer, duplex or speed mismatch.
+
+Check the interface error counters:
+
+```bash
+netctl show interface er2 xe-0/0/12 --counters
+```
+
+Look for the following:
+
+- `crc_errors` rising: almost always a physical problem, either an optic or a cable. Check the light levels.
+- `input_drops` rising with no errors: the interface is oversubscribed. Look for a customer burst.
+- `carrier_transitions` greater than 2 in the last hour: the link is flapping.
+
+Check optical power:
+
+```bash
+netctl show optics er2 xe-0/0/12
+```
+
+A healthy 10G LR optic reads between -8 and 0 dBm on transmit and receive. Anything below -14 dBm on receive is suspicious. Anything where the receive power is below -20 dBm means the far end has probably gone dark.
+
+If an optic is bad, **[CHANGE]** drain the link before touching it:
+
+```bash
+netctl drain link er2:xe-0/0/12 --reason "bad rx power, INC-5120"
+```
+
+Draining moves traffic to the other members of the link bundle over about 30 seconds. Confirm the bundle has capacity first: after drain the remaining links must be under 70 percent utilisation. If they would not be, escalate rather than drain.
+
+Then open a ticket with the data centre team to swap the optic. Include the interface name, the serial number from `show optics`, and the light readings.
+
+## 4. Router-wide problems
+
+Typical causes: CPU saturation on the control plane, a misbehaving forwarding table update, a line card in a bad state, or a memory leak.
+
+Check CPU and memory first:
+
+```bash
+netctl show system er2 --resources
+```
+
+| Signal | Normal | Investigate if |
+|---|---|---|
+| Routing engine CPU | under 35 percent | over 75 percent for 5 minutes |
+| Forwarding CPU | under 50 percent | over 85 percent |
+| Memory | under 70 percent | over 88 percent |
+| FIB size | about 940,000 routes | differs by more than 5 percent from peers |
+
+The last row catches a subtle failure that we have seen twice: a router whose forwarding table is missing a chunk of routes will quietly black-hole the corresponding traffic without any interface error. Compare route counts across `er1` to `er4`. If one router is far from its peers, restarting the routing process often fixes it, but this is a **[CHANGE]**.
+
+```bash
+netctl diff fib er1 er2 --summary
+```
+
+If the summary shows more than a few hundred differing prefixes, capture the diff to the incident ticket before restarting anything. The pattern of missing prefixes is often the only evidence we get of a software fault.
+
+## 5. All routers at once
+
+When every router starts losing traffic in the same minute, the cause is almost never inside our network. The two usual suspects are:
+
+1. **An upstream provider problem.** Check the provider status pages and the BGP session state:
+
+   ```bash
+   netctl show bgp summary --routers all | grep -v Established
+   ```
+
+   If sessions to one upstream are down or flapping, traffic is being forced onto the remaining paths, which may be congested. Reduce the pressure by **[CHANGE]** lowering the local preference of the congested path so more traffic uses an uncongested one. Always do one router at a time and wait two minutes between steps.
+
+2. **A volumetric attack.** Signs: inbound traffic climbs far beyond its seasonal norm, dominated by a few destination addresses or a single protocol (often UDP on odd ports). Page the Security On-Call, and consider enabling the scrubbing diversion for the targeted prefix:
+
+   ```bash
+   netctl ddos divert --prefix 203.0.113.0/24 --scrubber east-1 --ttl 1h
+   ```
+
+   Diversion adds latency, so set a time limit and remember to review it.
+
+## 6. Rolling failure
+
+If routers fail one after another, suspect a **change in flight** or a **propagating bad route**. Check the change log first. If a deployment is mid-rollout, ask its owner to pause it. If no change explains it, look at the routing table of the first router to fail for anything new: an unexpectedly specific prefix, a path with a strange AS number, a community string nobody recognises.
+
+A pause costs very little. A rollout that proceeds while loss is climbing costs a great deal. When in doubt, pause.
+
+## 7. Verifying recovery
+
+After any mitigation, do not declare success until all of the following are true for ten consecutive minutes:
+
+- Loss below 0.05 percent on every router.
+- No interface with rising `crc_errors` or `input_drops`.
+- BGP sessions all established, with no flaps.
+- Synthetic probes from three external vantage points succeed with latency within 20 percent of baseline.
+
+Undo temporary measures (diversions, local preference changes) in the reverse order that you applied them, and record each in the ticket.
+
+## 8. Escalation
+
+| Condition | Escalate to |
+|---|---|
+| Loss over 10 percent for more than 10 minutes | Network lead and Incident Commander |
+| Customer-facing outage for a named enterprise customer | Customer Operations |
+| Suspected attack | Security On-Call |
+| Hardware replacement needed | Data Centre Operations |
+| You are unsure | Someone. Ask. Nobody has ever been criticised for asking early. |
+
+## 9. After the incident
+
+- Write down the timeline in the ticket while you remember it.
+- If you had to improvise a command that is not in this runbook, add it here, with a note about when it applies.
+- If a step in this runbook was wrong or confusing, fix it now. A runbook decays at the speed of its last unreported surprise.

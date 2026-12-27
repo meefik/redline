@@ -1,0 +1,358 @@
+/*
+ * pagelet.c - a small fixed-size-class slab allocator for embedded telemetry nodes.
+ *
+ * The collector firmware allocates millions of short-lived records (sample
+ * batches, link-state events, flush tokens) from a single 4 MiB arena.  The
+ * system malloc fragments badly under that load, so we carve the arena into
+ * 64 KiB "pagelets", and each pagelet serves exactly one size class.  A
+ * pagelet whose objects are all free is returned to a global pool and may be
+ * re-assigned to a different class.
+ *
+ * Concurrency model: one allocator instance per worker thread.  Cross-thread
+ * frees are pushed onto a per-pagelet lock-free stack (remote_free) and are
+ * drained by the owner on its next slow-path allocation.  No locks are taken
+ * on the fast path.
+ *
+ * Written for the Halvard-7 collector board; tested on x86-64 and aarch64.
+ */
+
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PAGELET_SHIFT   16u
+#define PAGELET_SIZE    (1u << PAGELET_SHIFT)
+#define ARENA_PAGELETS  64u
+#define ARENA_BYTES     ((size_t)ARENA_PAGELETS * PAGELET_SIZE)
+#define NUM_CLASSES     10u
+#define MAX_OWNERS      8u
+
+#define PL_MAGIC        0x70616765u /* "page" */
+
+static const uint16_t class_sizes[NUM_CLASSES] = {
+    16, 32, 48, 64, 96, 128, 192, 256, 512, 1024
+};
+
+struct free_obj {
+    struct free_obj *next;
+};
+
+struct remote_node {
+    _Atomic(struct remote_node *) next;
+};
+
+struct pagelet {
+    uint32_t magic;
+    uint16_t class_idx;       /* index into class_sizes, or 0xffff if unassigned */
+    uint16_t obj_size;
+    uint32_t capacity;        /* number of objects that fit after the header */
+    uint32_t in_use;          /* live objects handed out by the owner */
+    uint32_t bump;            /* next never-used slot, in objects */
+    uint32_t owner;           /* owning allocator id */
+    struct free_obj *local_free;
+    _Atomic(struct remote_node *) remote_free;
+    struct pagelet *next_partial;
+    struct pagelet *prev_partial;
+};
+
+#define HEADER_BYTES    ((sizeof(struct pagelet) + 63u) & ~63u)
+
+struct arena {
+    uint8_t *base;
+    struct pagelet *pool_head;         /* free pagelets, singly linked via next_partial */
+    _Atomic uint32_t pool_lock;        /* tiny spin lock; slow path only */
+    uint32_t pool_count;
+};
+
+struct allocator {
+    uint32_t id;
+    struct arena *arena;
+    struct pagelet *partial[NUM_CLASSES]; /* doubly linked lists of pagelets with space */
+    uint64_t stat_alloc[NUM_CLASSES];
+    uint64_t stat_free[NUM_CLASSES];
+    uint64_t stat_remote_drained;
+};
+
+static inline void spin_lock(_Atomic uint32_t *l)
+{
+    uint32_t expected;
+    for (;;) {
+        expected = 0;
+        if (atomic_compare_exchange_weak_explicit(l, &expected, 1,
+                memory_order_acquire, memory_order_relaxed))
+            return;
+        while (atomic_load_explicit(l, memory_order_relaxed))
+            ; /* spin on a plain load so the cache line stays shared */
+    }
+}
+
+static inline void spin_unlock(_Atomic uint32_t *l)
+{
+    atomic_store_explicit(l, 0, memory_order_release);
+}
+
+/* Map a size in bytes onto a class index; returns NUM_CLASSES if too large. */
+static unsigned class_for(size_t n)
+{
+    for (unsigned i = 0; i < NUM_CLASSES; i++)
+        if (n <= class_sizes[i])
+            return i;
+    return NUM_CLASSES;
+}
+
+static inline struct pagelet *pagelet_of(const struct arena *a, const void *p)
+{
+    uintptr_t off = (uintptr_t)p - (uintptr_t)a->base;
+    return (struct pagelet *)(a->base + (off & ~(uintptr_t)(PAGELET_SIZE - 1)));
+}
+
+int arena_init(struct arena *a)
+{
+    void *mem = aligned_alloc(PAGELET_SIZE, ARENA_BYTES);
+    if (!mem)
+        return -1;
+    a->base = mem;
+    a->pool_head = NULL;
+    a->pool_count = 0;
+    atomic_init(&a->pool_lock, 0);
+
+    /* Push in reverse so the lowest address is handed out first. */
+    for (uint32_t i = ARENA_PAGELETS; i-- > 0;) {
+        struct pagelet *pl = (struct pagelet *)(a->base + (size_t)i * PAGELET_SIZE);
+        memset(pl, 0, sizeof(*pl));
+        pl->magic = PL_MAGIC;
+        pl->class_idx = 0xffffu;
+        pl->next_partial = a->pool_head;
+        a->pool_head = pl;
+        a->pool_count++;
+    }
+    return 0;
+}
+
+void arena_destroy(struct arena *a)
+{
+    free(a->base);
+    a->base = NULL;
+}
+
+static struct pagelet *pool_take(struct arena *a)
+{
+    spin_lock(&a->pool_lock);
+    struct pagelet *pl = a->pool_head;
+    if (pl) {
+        a->pool_head = pl->next_partial;
+        a->pool_count--;
+    }
+    spin_unlock(&a->pool_lock);
+    return pl;
+}
+
+static void pool_give(struct arena *a, struct pagelet *pl)
+{
+    spin_lock(&a->pool_lock);
+    pl->class_idx = 0xffffu;
+    pl->next_partial = a->pool_head;
+    a->pool_head = pl;
+    a->pool_count++;
+    spin_unlock(&a->pool_lock);
+}
+
+static void partial_push(struct allocator *al, unsigned c, struct pagelet *pl)
+{
+    pl->prev_partial = NULL;
+    pl->next_partial = al->partial[c];
+    if (al->partial[c])
+        al->partial[c]->prev_partial = pl;
+    al->partial[c] = pl;
+}
+
+static void partial_remove(struct allocator *al, unsigned c, struct pagelet *pl)
+{
+    if (pl->prev_partial)
+        pl->prev_partial->next_partial = pl->next_partial;
+    else if (al->partial[c] == pl)
+        al->partial[c] = pl->next_partial;
+    else
+        return; /* not on the list (already full) */
+    if (pl->next_partial)
+        pl->next_partial->prev_partial = pl->prev_partial;
+    pl->next_partial = pl->prev_partial = NULL;
+}
+
+void allocator_init(struct allocator *al, struct arena *a, uint32_t id)
+{
+    memset(al, 0, sizeof(*al));
+    al->id = id;
+    al->arena = a;
+}
+
+static struct pagelet *assign_pagelet(struct allocator *al, unsigned c)
+{
+    struct pagelet *pl = pool_take(al->arena);
+    if (!pl)
+        return NULL;
+    pl->class_idx = (uint16_t)c;
+    pl->obj_size = class_sizes[c];
+    pl->capacity = (uint32_t)((PAGELET_SIZE - HEADER_BYTES) / pl->obj_size);
+    pl->in_use = 0;
+    pl->bump = 0;
+    pl->owner = al->id;
+    pl->local_free = NULL;
+    atomic_store_explicit(&pl->remote_free, NULL, memory_order_relaxed);
+    partial_push(al, c, pl);
+    return pl;
+}
+
+/* Move every remotely freed object onto the owner's local free list. */
+static unsigned drain_remote(struct allocator *al, struct pagelet *pl)
+{
+    struct remote_node *chain =
+        atomic_exchange_explicit(&pl->remote_free, NULL, memory_order_acquire);
+    unsigned n = 0;
+    while (chain) {
+        struct remote_node *next =
+            atomic_load_explicit(&chain->next, memory_order_relaxed);
+        struct free_obj *o = (struct free_obj *)chain;
+        o->next = pl->local_free;
+        pl->local_free = o;
+        pl->in_use--;
+        chain = next;
+        n++;
+    }
+    al->stat_remote_drained += n;
+    return n;
+}
+
+void *pl_alloc(struct allocator *al, size_t n)
+{
+    unsigned c = class_for(n ? n : 1);
+    if (c == NUM_CLASSES)
+        return NULL;
+
+    struct pagelet *pl = al->partial[c];
+    for (;;) {
+        if (!pl) {
+            pl = assign_pagelet(al, c);
+            if (!pl)
+                return NULL; /* arena exhausted */
+        }
+
+        if (pl->local_free) {
+            struct free_obj *o = pl->local_free;
+            pl->local_free = o->next;
+            pl->in_use++;
+            al->stat_alloc[c]++;
+            return o;
+        }
+        if (pl->bump < pl->capacity) {
+            void *p = (uint8_t *)pl + HEADER_BYTES + (size_t)pl->bump * pl->obj_size;
+            pl->bump++;
+            pl->in_use++;
+            al->stat_alloc[c]++;
+            return p;
+        }
+        /* Local space is gone; maybe other threads gave some back. */
+        if (atomic_load_explicit(&pl->remote_free, memory_order_relaxed) &&
+            drain_remote(al, pl) > 0)
+            continue;
+
+        /* Truly full: unlink and try the next pagelet on the list. */
+        struct pagelet *next = pl->next_partial;
+        partial_remove(al, c, pl);
+        pl = next;
+    }
+}
+
+void pl_free(struct allocator *al, void *p)
+{
+    if (!p)
+        return;
+    struct pagelet *pl = pagelet_of(al->arena, p);
+    if (pl->magic != PL_MAGIC) {
+        fprintf(stderr, "pl_free: %p is not inside a pagelet\n", p);
+        abort();
+    }
+
+    if (pl->owner != al->id) {
+        /* Cross-thread free: Treiber push, owner will drain it later. */
+        struct remote_node *node = p;
+        struct remote_node *head =
+            atomic_load_explicit(&pl->remote_free, memory_order_relaxed);
+        do {
+            atomic_store_explicit(&node->next, head, memory_order_relaxed);
+        } while (!atomic_compare_exchange_weak_explicit(&pl->remote_free, &head,
+                     node, memory_order_release, memory_order_relaxed));
+        return;
+    }
+
+    unsigned c = pl->class_idx;
+    struct free_obj *o = p;
+    o->next = pl->local_free;
+    pl->local_free = o;
+    al->stat_free[c]++;
+
+    int was_full = (pl->in_use == pl->capacity) && pl->local_free == o;
+    pl->in_use--;
+    if (was_full)
+        partial_push(al, c, pl);
+
+    if (pl->in_use == 0 && al->partial[c] != pl) {
+        /* Entirely empty and not the sole active pagelet: recycle it. */
+        partial_remove(al, c, pl);
+        pool_give(al->arena, pl);
+    }
+}
+
+void allocator_report(const struct allocator *al, FILE *out)
+{
+    fprintf(out, "allocator %u: pool=%u pagelets free\n", al->id,
+            al->arena->pool_count);
+    for (unsigned c = 0; c < NUM_CLASSES; c++) {
+        if (!al->stat_alloc[c])
+            continue;
+        fprintf(out, "  %5u B  alloc=%-10llu free=%-10llu live=%lld\n",
+                class_sizes[c],
+                (unsigned long long)al->stat_alloc[c],
+                (unsigned long long)al->stat_free[c],
+                (long long)al->stat_alloc[c] - (long long)al->stat_free[c]);
+    }
+    fprintf(out, "  remote frees drained: %llu\n",
+            (unsigned long long)al->stat_remote_drained);
+}
+
+#ifdef PAGELET_SELFTEST
+int main(void)
+{
+    struct arena arena;
+    struct allocator al;
+    if (arena_init(&arena) != 0)
+        return 1;
+    allocator_init(&al, &arena, 1);
+
+    enum { N = 5000 };
+    void *slots[N];
+    uint32_t rng = 0x2545f491u;
+
+    for (int i = 0; i < N; i++) {
+        rng = rng * 1664525u + 1013904223u;
+        size_t sz = 8 + (rng >> 20) % 900;
+        slots[i] = pl_alloc(&al, sz);
+        if (!slots[i]) {
+            fprintf(stderr, "arena exhausted at %d\n", i);
+            return 2;
+        }
+        memset(slots[i], (int)(i & 0xff), sz);
+    }
+    for (int i = 0; i < N; i += 2)
+        pl_free(&al, slots[i]);
+    for (int i = 1; i < N; i += 2)
+        pl_free(&al, slots[i]);
+
+    allocator_report(&al, stdout);
+    arena_destroy(&arena);
+    return 0;
+}
+#endif

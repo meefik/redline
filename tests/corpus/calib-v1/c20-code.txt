@@ -1,0 +1,354 @@
+# -----------------------------------------------------------------------------
+# Kubernetes manifests for "tallyho", a vote-tallying API used by a student
+# union. Apply with:  kubectl apply -f tallyho.yaml
+# Each document is separated by a line of three dashes.
+# -----------------------------------------------------------------------------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tallyho
+  labels:
+    app.kubernetes.io/part-of: tallyho
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tallyho-api
+  namespace: tallyho
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tallyho-config
+  namespace: tallyho
+data:
+  # Non-secret settings only. Credentials live in the tallyho-db secret.
+  LOG_LEVEL: "info"
+  ELECTION_WINDOW_MINUTES: "180"
+  MAX_BALLOTS_PER_REQUEST: "50"
+  RATE_LIMIT_PER_MINUTE: "120"
+  nginx.conf: |
+    worker_processes auto;
+    events { worker_connections 1024; }
+    http {
+      server_tokens off;
+      upstream api { server 127.0.0.1:8080; }
+      server {
+        listen 8443;
+        location /healthz { return 200 "ok\n"; }
+        location / {
+          proxy_pass http://api;
+          proxy_set_header X-Forwarded-For $remote_addr;
+          proxy_read_timeout 15s;
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: tallyho-db
+  namespace: tallyho
+type: Opaque
+stringData:
+  # Placeholder value for local clusters; production uses an external secret store.
+  DATABASE_URL: "postgres://tally:change-me-locally@tallyho-pg:5432/tally?sslmode=require"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tallyho-api
+  namespace: tallyho
+  labels:
+    app.kubernetes.io/name: tallyho-api
+    app.kubernetes.io/version: "2.6.0"
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tallyho-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tallyho-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9102"
+    spec:
+      serviceAccountName: tallyho-api
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10010
+        fsGroup: 10010
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: tallyho-api
+      initContainers:
+        - name: migrate
+          image: registry.example.test/tallyho/migrate:2.6.0
+          envFrom:
+            - secretRef:
+                name: tallyho-db
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: api
+          image: registry.example.test/tallyho/api:2.6.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9102
+          envFrom:
+            - configMapRef:
+                name: tallyho-config
+            - secretRef:
+                name: tallyho-db
+          resources:
+            requests:
+              cpu: 200m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 384Mi
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /live
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          startupProbe:
+            httpGet:
+              path: /live
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "8"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+        - name: edge
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports:
+            - name: https-edge
+              containerPort: 8443
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 96Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+        - name: nginx-conf
+          configMap:
+            name: tallyho-config
+            items:
+              - key: nginx.conf
+                path: nginx.conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tallyho-api
+  namespace: tallyho
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: tallyho-api
+  ports:
+    - name: edge
+      port: 443
+      targetPort: https-edge
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tallyho
+  namespace: tallyho
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
+    nginx.ingress.kubernetes.io/proxy-body-size: "256k"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["vote.union.example.test"]
+      secretName: tallyho-tls
+  rules:
+    - host: vote.union.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: tallyho-api
+                port:
+                  name: edge
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: tallyho-api
+  namespace: tallyho
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: tallyho-api
+  minReplicas: 3
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: tallyho-api
+  namespace: tallyho
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tallyho-api
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tallyho-default-deny
+  namespace: tallyho
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tallyho-api-allow
+  namespace: tallyho
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tallyho-api
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8443
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tallyho-pg
+      ports:
+        - port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tallyho-close-expired
+  namespace: tallyho
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10010
+          containers:
+            - name: close
+              image: registry.example.test/tallyho/api:2.6.0
+              args: ["close-expired-elections"]
+              envFrom:
+                - configMapRef:
+                    name: tallyho-config
+                - secretRef:
+                    name: tallyho-db
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi

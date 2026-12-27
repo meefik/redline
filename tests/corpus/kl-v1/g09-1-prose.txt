@@ -1,0 +1,262 @@
+Session transcript: ~/src/quillmark-relay, terminal agent, started 2026-03-17 14:02:11 +01:00
+
+User: the nightly integration job for the relay has been red since Friday. test_replay_after_reconnect fails about one run in four, never locally. can you reproduce it before we touch anything
+
+Assistant: I'll start by looking at what CI actually reported, then try to reproduce under the same conditions. First the repo state.
+
+$ git log --oneline -n 6
+c41e9d7 (HEAD -> main) relay: bump msgpack-lite to 2.3.1
+8a02b5f relay: coalesce ack frames per 5ms tick
+f93c10e tests: widen reconnect backoff window
+0be77a4 relay: add resume tokens to session handshake
+d1175cc docs: cursor semantics for replay
+72ae9d8 chore: pin tokio to 1.41.2
+
+$ ls
+Cargo.lock  Cargo.toml  crates/  docs/  fixtures/  Makefile  scripts/  tests/
+
+$ gh run list --workflow nightly.yml --limit 8
+completed  success  nightly  main  schedule  9114820377  4m12s   2026-03-10
+completed  success  nightly  main  schedule  9120013348  4m02s   2026-03-11
+completed  failure  nightly  main  schedule  9128891650  4m31s   2026-03-12
+completed  success  nightly  main  schedule  9135240017  3m58s   2026-03-13
+completed  failure  nightly  main  schedule  9141772290  4m44s   2026-03-14
+completed  failure  nightly  main  schedule  9149306612  4m40s   2026-03-15
+completed  success  nightly  main  schedule  9156018834  4m05s   2026-03-16
+completed  failure  nightly  main  schedule  9162544109  4m39s   2026-03-17
+
+Assistant: Four failures in eight. The two commits that touch the replay path are 0be77a4 (resume tokens) and 8a02b5f (ack coalescing). Let me pull the failing log.
+
+$ gh run view 9162544109 --log-failed | grep -n -B2 -A18 'panicked'
+2214:  test replay::test_replay_after_reconnect ... FAILED
+2215:
+2216:  failures:
+2217:
+2218:  ---- replay::test_replay_after_reconnect stdout ----
+2219:  thread 'replay::test_replay_after_reconnect' panicked at tests/replay.rs:141:9:
+2220:  assertion `left == right` failed: client saw gap in sequence
+2221:    left: [101, 102, 103, 105, 106, 107, 108]
+2222:   right: [101, 102, 103, 104, 105, 106, 107, 108]
+2223:  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2224:
+2225:  failures:
+2226:      replay::test_replay_after_reconnect
+2227:
+2228:  test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.37s
+
+Assistant: Sequence 104 is missing from what the client observed. The server journal should still have it, so either the replay started one past the cursor or the frame was dropped between journal and socket. Let me read the test and the replay function.
+
+{"tool": "read_file", "args": {"path": "tests/replay.rs", "start": 98, "end": 150}}
+
+{"tool_result": {"path": "tests/replay.rs", "lines": "98-150", "content": "98:     let mut rig = Rig::start(RigOpts { journal_cap: 512, ack_tick_ms: 5 }).await;\n99:     let mut c = rig.client(\"ines\").await;\n100:     rig.publish_range(101..=103).await;\n101:     let seen_a = c.drain_until(103).await;\n102:     assert_eq!(seen_a, vec![101, 102, 103]);\n103: \n104:     c.drop_transport();   // simulate wifi loss\n105:     rig.publish_range(104..=108).await;\n106:     sleep(Duration::from_millis(40)).await;\n107:     c.reconnect().await;\n...\n139:     let seen_b = c.drain_until(108).await;\n140:     let all: Vec<u64> = seen_a.into_iter().chain(seen_b).collect();\n141:     assert_eq!(all, (101..=108).collect::<Vec<_>>(), \"client saw gap in sequence\");"}}
+
+Assistant: The test publishes 104..=108 while the client is disconnected, sleeps 40ms, reconnects. Now the server side of the resume.
+
+$ rg -n 'fn resume' crates/
+crates/relay-core/src/session.rs:212:    pub async fn resume(&mut self, token: ResumeToken) -> Result<ReplayPlan, ResumeError> {
+crates/relay-core/src/journal.rs:77:    pub fn slice_after(&self, seq: u64) -> impl Iterator<Item = &Entry> + '_ {
+
+{"tool": "read_file", "args": {"path": "crates/relay-core/src/session.rs", "start": 205, "end": 262}}
+
+{"tool_result": {"content": "205: // The token carries the last seq the client *acknowledged*, not the last it received.\n212:     pub async fn resume(&mut self, token: ResumeToken) -> Result<ReplayPlan, ResumeError> {\n213:         let cursor = token.acked_seq();\n214:         if cursor + 1 < self.journal.oldest_seq() {\n215:             return Err(ResumeError::CursorEvicted { cursor });\n216:         }\n217:         let tail: Vec<Entry> = self.journal.slice_after(cursor).cloned().collect();\n218:         self.pending_acks.clear();\n219:         Ok(ReplayPlan { from: cursor + 1, entries: tail })\n220:     }\n..."}}
+
+Assistant: Line 218 clears pending_acks after computing the plan. With commit 8a02b5f the acks are coalesced per 5ms tick, so a client that sent ack(104) just before dropping could have that ack sitting in pending_acks, unflushed, while the token it holds says acked_seq = 103. That would make the replay start at 104, which is fine. The opposite problem would be a token that says 104 when 104 was never delivered. Let me check how the client builds the token.
+
+$ rg -n 'acked_seq' crates/ | head -20
+crates/relay-core/src/token.rs:31:    pub fn acked_seq(&self) -> u64 { self.acked }
+crates/relay-client/src/state.rs:88:        self.token.acked = self.token.acked.max(seq);
+crates/relay-client/src/state.rs:102:    fn on_frame(&mut self, f: Frame) {
+crates/relay-client/src/state.rs:109:        self.token.acked = f.seq;
+
+Assistant: state.rs:109 sets `acked = f.seq` on every inbound frame, not on ack. That is the suspicious line: a frame received but not yet processed counts as acknowledged. But in this test the client is disconnected when 104 is published, so it should never see 104 at all. I want evidence rather than a story. Reproduce first.
+
+$ source scripts/ci-env.sh && for i in $(seq 1 40); do cargo test -q --test replay test_replay_after_reconnect 2>&1 | tail -n 1; done | sort | uniq -c
+     40 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.52s
+
+Assistant: Forty green locally, 0.52s each. CI takes 6.37s for the replay module, so CI is slow, probably CPU-starved. I'll constrain this to one core and add noise.
+
+$ taskset -c 0 stress-ng --cpu 2 --timeout 120s &
+[1] 28830
+$ for i in $(seq 1 40); do taskset -c 0 cargo test -q --test replay test_replay_after_reconnect 2>&1 | tail -n 1; done | sort | uniq -c
+     31 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.91s
+      9 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 4.20s
+
+Assistant: Nine of forty, so 22 percent, which matches the observed one-in-four. Now I can iterate. Let me turn on trace logging for one failing run and keep only the lines mentioning seq 104.
+
+$ for i in $(seq 1 30); do RUST_LOG=relay=trace taskset -c 0 cargo test -q --test replay test_replay_after_reconnect > /tmp/run.$i.log 2>&1 || { echo failed $i; break; }; done
+failed 7
+$ grep -n 'seq=104\|seq=103\|resume\|ack_flush' /tmp/run.7.log
+0412 2026-03-17T14:11:48.201Z TRACE relay::journal: append seq=103 len=61
+0418 2026-03-17T14:11:48.203Z TRACE relay::session: ack_flush acked=103 (tick 3417)
+0431 2026-03-17T14:11:48.206Z TRACE relay::journal: append seq=104 len=59
+0437 2026-03-17T14:11:48.231Z TRACE relay::journal: evict below=104 cap=512 len=4
+0440 2026-03-17T14:11:48.249Z TRACE relay::session: resume cursor=103 oldest=104
+0441 2026-03-17T14:11:48.249Z TRACE relay::session: replay plan from=104 entries=4
+
+Assistant: Interesting. Line 0437: the journal evicted below 104 while holding only four entries, with a capacity of 512. At resume time the plan has four entries starting at 104 where we should have five (104 through 108). Entries 104 through 107 plus... no, wait. Let me count what the log says: plan from=104 entries=4 means 104, 105, 106, 107. Entry 108 is missing from the plan, and the client's seen list in this run, if I look at the assertion, would end at 107. But the CI failure was a gap at 104, not a tail loss. Two different symptoms. This run might not be the same failure. Let me look at the assertion output in this local run.
+
+$ grep -n -A4 'panicked' /tmp/run.7.log
+0502 thread 'replay::test_replay_after_reconnect' panicked at tests/replay.rs:141:9:
+0503 assertion `left == right` failed: client saw gap in sequence
+0504   left: [101, 102, 103, 104, 105, 106, 107]
+0505  right: [101, 102, 103, 104, 105, 106, 107, 108]
+
+Assistant: Tail loss locally, a mid-sequence gap in CI. Same assertion, different missing element. I should not assume one cause. Hypothesis A for the local failure: publish_range returns before the last publish has reached the journal (a race in the test rig), so the resume really does see only four entries. The evict line is a red herring if the eviction is just the normal sliding window at startup.
+
+Let me test hypothesis A directly by making the rig wait for journal length before disconnecting.
+
+{"tool": "edit_file", "args": {"path": "tests/support/rig.rs", "old": "    pub async fn publish_range(&self, r: RangeInclusive<u64>) {\n        for s in r { self.hub.publish(payload(s)).await; }\n    }", "new": "    pub async fn publish_range(&self, r: RangeInclusive<u64>) {\n        let last = *r.end();\n        for s in r { self.hub.publish(payload(s)).await; }\n        while self.hub.journal_head().await < last { tokio::task::yield_now().await; }\n    }"}}
+
+{"tool_result": {"ok": true, "bytes_written": 3481}}
+
+$ for i in $(seq 1 40); do taskset -c 0 cargo test -q --test replay test_replay_after_reconnect 2>&1 | tail -n 1; done | sort | uniq -c
+     36 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.77s
+      4 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 4.11s
+
+Assistant: Failures dropped from nine to four but did not vanish. So the rig race was real, and it contributed, yet it is not the whole thing. I will keep that edit, since it is a bug in the test, and look at the four that remain. Let me check whether those are tail losses or mid-sequence gaps.
+
+$ for i in $(seq 1 40); do taskset -c 0 cargo test -q --test replay test_replay_after_reconnect 2>&1 | grep -A2 'left:' ; done | grep left
+  left: [101, 102, 103, 105, 106, 107, 108]
+  left: [101, 102, 103, 105, 106, 107, 108]
+  left: [101, 102, 103, 105, 106, 107, 108]
+
+Assistant: Three of three now show the CI signature, a hole exactly at 104. The tail loss was the rig; the hole at 104 is the real bug. 104 is the first entry published after the disconnect. Hypothesis B: the ack for 103 is flushed on the 5ms tick, resume computes cursor = 103 and plan from = 104, but the client then discards 104 because its dedup window thinks it already has it, set by state.rs:109 (acked = f.seq). Except the client never saw 104. Unless it did: the transport drop is simulated by drop_transport(), which might not close the socket instantly.
+
+Let me look at drop_transport.
+
+{"tool": "read_file", "args": {"path": "tests/support/client.rs", "start": 54, "end": 81}}
+
+{"tool_result": {"content": "54:     pub fn drop_transport(&mut self) {\n55:         // Detach the writer half; the reader task keeps draining until EOF.\n56:         self.writer.take();\n57:         self.state.lock().connected = false;\n58:     }\n..."}}
+
+Assistant: This is the thing. drop_transport only drops the writer half. The reader task continues until EOF, and EOF arrives when the server notices the dead peer. Between the drop and the server's close, 104 can still arrive over the old socket, be handled by on_frame, and bump token.acked to 104 and also be stored in the client's buffer. But then seen_b would contain 104 from the old socket... unless the buffer is reset by reconnect(). Let me read reconnect.
+
+{"tool": "read_file", "args": {"path": "tests/support/client.rs", "start": 82, "end": 120}}
+
+{"tool_result": {"content": "82:     pub async fn reconnect(&mut self) {\n83:         self.inbox.clear();\n84:         let tok = self.state.lock().token.clone();\n85:         let sock = TcpStream::connect(self.addr).await.unwrap();\n86:         self.writer = Some(handshake(sock, tok).await);\n87:         self.state.lock().connected = true;\n88:     }"}}
+
+Assistant: Line 83: `self.inbox.clear()`. If 104 arrived on the old socket during the 40ms sleep, it lands in the inbox, bumps the token to acked=104, and then reconnect wipes the inbox. The resume presents token acked=104, the server replays from 105, and 104 is gone forever. That fits the hole exactly, and it explains why CPU starvation matters: a starved server notices the dead peer later, so the old socket delivers longer.
+
+Before changing anything, I should confirm by instrumenting rather than trusting the story. Adding a trace in on_frame that prints the socket generation.
+
+{"tool": "edit_file", "args": {"path": "crates/relay-client/src/state.rs", "old": "    fn on_frame(&mut self, f: Frame) {", "new": "    fn on_frame(&mut self, f: Frame) {\n        tracing::trace!(target: \"relay::client\", seq = f.seq, gen = self.sock_gen, \"on_frame\");"}}
+
+{"tool_result": {"error": "no field `sock_gen` on type `ClientState`"}}
+
+Assistant: There is no socket generation field. I'll use the pointer-ish stand-in: the connected flag.
+
+{"tool": "edit_file", "args": {"path": "crates/relay-client/src/state.rs", "old": "    fn on_frame(&mut self, f: Frame) {", "new": "    fn on_frame(&mut self, f: Frame) {\n        tracing::trace!(target: \"relay::client\", seq = f.seq, connected = self.connected, \"on_frame\");"}}
+
+{"tool_result": {"ok": true, "bytes_written": 5120}}
+
+$ for i in $(seq 1 40); do RUST_LOG=relay=trace taskset -c 0 cargo test -q --test replay test_replay_after_reconnect > /tmp/r2.$i.log 2>&1 || { echo failed $i; break; }; done
+failed 11
+$ grep -n 'on_frame' /tmp/r2.11.log | tail -n 8
+0388 TRACE relay::client: on_frame seq=101 connected=true
+0391 TRACE relay::client: on_frame seq=102 connected=true
+0394 TRACE relay::client: on_frame seq=103 connected=true
+0446 TRACE relay::client: on_frame seq=105 connected=false
+0449 TRACE relay::client: on_frame seq=106 connected=false
+0452 TRACE relay::client: on_frame seq=107 connected=false
+0455 TRACE relay::client: on_frame seq=108 connected=false
+0471 TRACE relay::client: on_frame seq=105 connected=true
+
+Assistant: My hypothesis predicted 104 would show up with connected=false. It did not; 104 never reached the client at all, but 105 through 108 did, over the stale socket, and then 105 again after reconnect. So the old socket delivered 105..108 and swallowed 104. That is different from what I proposed. The clear() at line 83 wipes 105..108 from the inbox, token.acked is 108, and reconnect replays from 109. The log shows seq=105 again after reconnect, so the token must not have been 108. Let me get the handshake line.
+
+$ grep -n 'handshake\|resume' /tmp/r2.11.log
+0460 TRACE relay::client: handshake token acked=104
+0462 TRACE relay::session: resume cursor=104 oldest=101
+0464 TRACE relay::session: replay plan from=105 entries=4
+
+Assistant: Token acked=104 even though no on_frame for 104 was ever logged. So something other than on_frame set acked to 104. state.rs:88 is the max-based setter. Who calls it with 104?
+
+$ rg -n -B6 'self.token.acked = self.token.acked.max' crates/relay-client/src/state.rs
+80-    // Called when the application layer confirms it consumed `seq`.
+81-    pub fn confirm(&mut self, seq: u64) {
+82-        self.token.acked = self.token.acked.max(seq);
+83-    }
+84-
+85-    pub fn confirm_range(&mut self, lo: u64, hi: u64) {
+86-        // Batch confirm after a coalesced ack frame.
+87-        self.token.acked = self.token.acked.max(hi);
+
+Assistant: The line numbers moved after my edit, but it is confirm_range, and the comment gives it away: a batch confirm after a coalesced ack frame. The 5ms ack coalescing commit made the client confirm a range (lo, hi) taken from the server's ack frame rather than from what it consumed. Let me look at the caller.
+
+$ rg -n 'confirm_range' crates/
+crates/relay-client/src/state.rs:85:    pub fn confirm_range(&mut self, lo: u64, hi: u64) {
+crates/relay-client/src/conn.rs:143:            Frame::AckRange { lo, hi } => self.state.confirm_range(lo, hi),
+
+{"tool": "read_file", "args": {"path": "crates/relay-core/src/session.rs", "start": 300, "end": 331}}
+
+{"tool_result": {"content": "300:     fn flush_acks(&mut self) -> Option<Frame> {\n301:         if self.pending_acks.is_empty() { return None; }\n302:         let lo = *self.pending_acks.first().unwrap();\n303:         let hi = *self.pending_acks.last().unwrap();\n304:         self.pending_acks.clear();\n305:         Some(Frame::AckRange { lo, hi })\n306:     }"}}
+
+Assistant: Found it, I think. The server's pending_acks holds sequence numbers it has *sent*, not what the client has acknowledged. flush_acks emits AckRange{lo, hi} over the span of sent entries, and the client treats hi as confirmed. When the connection is lossy, an AckRange{lo:104, hi:108} can reach the client confirming 104 even though the 104 frame itself was dropped. The coalescing changed ack frames from per-entry to span-based, and a span says nothing about holes inside it.
+
+That also explains the earlier dead end: the on_frame trace never printed 104 because 104 was in the span but not in the stream.
+
+Fix options: (1) make confirm_range only advance to the highest contiguous seq the client actually holds; (2) send an explicit list. Option 1 is local and needs no wire change.
+
+{"tool": "edit_file", "args": {"path": "crates/relay-client/src/state.rs", "old": "    pub fn confirm_range(&mut self, lo: u64, hi: u64) {\n        // Batch confirm after a coalesced ack frame.\n        self.token.acked = self.token.acked.max(hi);", "new": "    pub fn confirm_range(&mut self, lo: u64, hi: u64) {\n        // A span says nothing about holes inside it: advance only across seqs\n        // this client has actually consumed, never to `hi` by trust.\n        let mut s = self.token.acked.max(lo.saturating_sub(1));\n        while s < hi && self.consumed.contains(&(s + 1)) { s += 1; }\n        self.token.acked = self.token.acked.max(s);"}}
+
+{"tool_result": {"error": "no field `consumed` on type `ClientState`"}}
+
+Assistant: Not tracked yet. I'll add a small BTreeSet that on_frame fills and a prune on advance.
+
+{"tool": "edit_file", "args": {"path": "crates/relay-client/src/state.rs", "old": "pub struct ClientState {", "new": "pub struct ClientState {\n    pub(crate) consumed: std::collections::BTreeSet<u64>,"}}
+
+{"tool_result": {"ok": true, "bytes_written": 5388}}
+
+$ cargo build -q 2>&1 | head -n 12
+error[E0063]: missing field `consumed` in initializer of `ClientState`
+  --> crates/relay-client/src/state.rs:41:9
+   |
+41 |         ClientState {
+   |         ^^^^^^^^^^^ missing `consumed`
+
+Assistant: One initializer to fix, then the pruning.
+
+{"tool": "edit_file", "args": {"path": "crates/relay-client/src/state.rs", "old": "        ClientState {", "new": "        ClientState {\n            consumed: Default::default(),"}}
+
+{"tool_result": {"ok": true, "bytes_written": 5421}}
+
+$ cargo build -q && echo build ok
+build ok
+
+Assistant: Also on_frame must insert into consumed and I should remove the line that set acked = f.seq (state.rs:109 earlier), which was a second path to the same bug. Without that, a received-but-unprocessed frame still advances the token.
+
+{"tool": "edit_file", "args": {"path": "crates/relay-client/src/state.rs", "old": "        self.token.acked = f.seq;", "new": "        self.consumed.insert(f.seq);"}}
+
+{"tool_result": {"ok": true, "bytes_written": 5426}}
+
+$ for i in $(seq 1 60); do taskset -c 0 cargo test -q --test replay 2>&1 | tail -n 1; done | sort | uniq -c
+     60 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.02s
+
+Assistant: Sixty of sixty under the same starvation that failed 9 of 40 before, with stress-ng still running. I will let it run a further 200 iterations in the background and then add a regression test that does not depend on timing: feed the client an AckRange spanning a hole and assert the token stays put.
+
+{"tool": "write_file", "args": {"path": "crates/relay-client/tests/ack_range.rs", "content": "use relay_client::ClientState;\n\n#[test]\nfn ack_range_does_not_confirm_holes() {\n    let mut st = ClientState::for_test(103);\n    st.on_frame_for_test(105);\n    st.on_frame_for_test(106);\n    st.confirm_range(104, 106);\n    assert_eq!(st.token().acked_seq(), 103);\n}\n"}}
+
+{"tool_result": {"ok": true}}
+
+$ cargo test -q -p relay-client --test ack_range
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+$ git stash -q -- crates/relay-client/src/state.rs && cargo test -q -p relay-client --test ack_range 2>&1 | grep -E 'left|right|test result'
+  left: 106
+ right: 103
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ git stash pop -q && git status --short
+ M crates/relay-client/src/state.rs
+ M tests/support/rig.rs
+ A crates/relay-client/tests/ack_range.rs
+
+Assistant: The new test fails on the old code with acked 106 where it should be 103, and passes on the fix. The trace line in on_frame is still in the diff; I'm removing it before this goes anywhere.
+
+User: nice. leave the rig change in, it was a real bug. what about the server, should flush_acks be sending spans at all
+
+Assistant: Probably not, but that is a wire-format decision and belongs in its own change with a version bump. For now the client no longer trusts the span, so the protocol stays compatible with deployed relays. I'd open a ticket: "AckRange carries sent-span, not acked-set". Shall I draft it?
+
+User: yes, but after the 200 loop finishes
+
+$ tail -n 3 /tmp/loop200.out
+     200 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.0s

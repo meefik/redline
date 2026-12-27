@@ -1,0 +1,155 @@
+# Migration Plan: Moving Orchard Billing from a Single Postgres to a Sharded Layout
+
+**Document owner:** Data Platform
+**Reviewers:** Billing Engineering, Site Reliability, Finance Systems
+**Target window:** Saturday 6 February 2027, 02:00 to 08:00 UTC
+**Status:** Approved with conditions (see section 9)
+
+## 1. Summary
+
+Orchard Billing currently stores all invoices, line items and payment attempts in one PostgreSQL 14 primary with two read replicas. The `invoice_line` table alone holds 2.1 billion rows and grows by about 38 million a week. Vacuum runs now take longer than the quiet window, and the largest customers see slow statement generation at month end.
+
+This plan moves the data into eight shards keyed by `account_id`, hosted on PostgreSQL 16, and does so with no more than ten minutes of write unavailability. The approach is a staged dual-write followed by a verified cutover. Rollback remains possible until the end of the observation period, 72 hours after cutover.
+
+## 2. Scope
+
+### In scope
+
+- Tables: `account`, `invoice`, `invoice_line`, `payment_attempt`, `credit_note`, `tax_rate_snapshot`.
+- The billing API, the statement renderer and the nightly dunning job.
+- The change data feed to the warehouse.
+
+### Out of scope
+
+- The customer portal's own session database.
+- Historical archive tables older than seven years, which move in a later project.
+- Changing the logical schema. Columns stay as they are; only placement changes.
+
+## 3. Current and target architecture
+
+| Aspect | Today | Target |
+|---|---|---|
+| Engine | PostgreSQL 14.9 | PostgreSQL 16.3 |
+| Topology | 1 primary, 2 replicas | 8 shards, each 1 primary and 1 replica |
+| Shard key | none | `account_id` hashed with `murmur3`, modulo 8 |
+| Connection routing | direct DSN | `pgrouter` pool with shard map |
+| Backups | nightly base plus WAL | per shard, same schedule, 14 day retention |
+| Largest table | 1.4 TB | about 190 GB per shard |
+
+Small reference tables (`currency`, `tax_region`, `plan`) are replicated in full to every shard so that joins stay local.
+
+## 4. Phases
+
+### Phase 0: Preparation (weeks -6 to -3)
+
+1. Provision the eight shard clusters and run the standard hardening checklist.
+2. Deploy `pgrouter` in shadow mode: it receives a mirrored copy of read queries and compares row counts, discarding the results.
+3. Add a nullable `shard_id` column to every migrated table on the old database. This is a metadata-only change on PostgreSQL 14.
+4. Audit every query in the codebase for cross-account joins. The audit found 17, of which 14 were rewritten and 3 moved to the warehouse.
+
+### Phase 1: Backfill (weeks -3 to -1)
+
+Copy existing rows into the shards using logical replication per shard, filtered by the hash of `account_id`.
+
+```sql
+-- On the source, one publication per shard (shard 3 shown)
+CREATE PUBLICATION orchard_shard3 FOR TABLE invoice, invoice_line, payment_attempt
+  WHERE (murmur3_account_mod8(account_id) = 3);
+```
+
+```sql
+-- On shard 3
+CREATE SUBSCRIPTION orchard_from_legacy
+  CONNECTION 'host=legacy-pg.internal dbname=orchard user=repl_shard3'
+  PUBLICATION orchard_shard3
+  WITH (copy_data = true, create_slot = true);
+```
+
+Monitor replication lag in the *Shard Backfill* dashboard. The backfill is considered complete when every shard shows lag under five seconds for 24 hours.
+
+### Phase 2: Dual-write (week -1)
+
+The billing API writes to the legacy database first, then to the owning shard, inside a single application-level transaction wrapper. A failed shard write does not fail the request; it is logged to the `dual_write_gap` table and retried by a reconciler.
+
+- Feature flag: `billing.dual_write` (percentage rollout, 1, 10, 50, 100).
+- Increase the percentage only when the gap table is empty after 30 minutes at the current level.
+- Reads still come from the legacy database.
+
+### Phase 3: Verification (week -1 to day 0)
+
+Run the verifier every 15 minutes. It compares, per account:
+
+- the count of invoices and lines;
+- the sum of `amount_minor` per currency;
+- a checksum over the ordered primary keys.
+
+Any mismatch pages Billing Engineering. We require three consecutive clean full passes before proceeding.
+
+### Phase 4: Cutover (day 0)
+
+| Time (UTC) | Step | Owner |
+|---|---|---|
+| 02:00 | Announce start in the incident channel; freeze deploys | Release manager |
+| 02:10 | Enable maintenance mode for write endpoints | Billing Engineering |
+| 02:15 | Wait for queues to drain; confirm in-flight count is zero | SRE |
+| 02:20 | Run final verifier pass; stop dual-write reconciler | Data Platform |
+| 02:30 | Flip the router shard map to read and write from shards | Data Platform |
+| 02:35 | Disable maintenance mode; smoke tests | Billing Engineering |
+| 02:45 | Declare cutover complete; keep legacy database read-only | Release manager |
+| 03:00 to 08:00 | Heightened monitoring | SRE |
+
+The plan budgets 20 minutes of write unavailability, from 02:10 to 02:30, with a hard abort threshold of ten additional minutes.
+
+### Phase 5: Observation (days 0 to 3)
+
+The legacy database stays running, read-only, with logical replication reversed from the shards into it. This keeps a rollback path valid: if a severe problem appears, reverse the shard map and re-enable writes on the legacy database after confirming replication lag is zero.
+
+### Phase 6: Decommission (day 14 onward)
+
+After 14 days without incident, take a final snapshot, archive it for the retention period, and shut down the legacy instances.
+
+## 5. Risks and mitigations
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Hot account saturates one shard | Medium | Medium | Monitor per shard; document the manual split procedure for any account above 5 percent of a shard |
+| Hash mismatch between app and database function | Low | High | Property test comparing 50 million sampled ids across both implementations |
+| Reconciler falls behind during dual-write | Medium | Medium | Alert on gap table size above 500 rows |
+| Warehouse feed duplicates rows during cutover | Medium | Low | Idempotent merge keys on `(shard_id, pk)` |
+| Long transactions block the drain step | Low | High | Kill queries older than 60 seconds at 02:12 |
+
+## 6. Rollback criteria
+
+Roll back if any of the following occurs before the end of Phase 5:
+
+- verifier mismatches that cannot be explained within 30 minutes;
+- p99 API latency above 1.5 seconds for more than 20 minutes;
+- more than 0.5 percent of write requests failing for 10 minutes;
+- loss of any shard primary without a working replica.
+
+The rollback runbook is `runbooks/billing-shard-rollback.md`. The release manager makes the call, with Billing Engineering and SRE agreeing.
+
+## 7. Communication
+
+- **T minus 14 days:** announcement to internal teams and the customer success group.
+- **T minus 3 days:** customer-facing status page notice of a short write maintenance window; invoices will still be viewable.
+- **T minus 1 hour:** reminder in the incident channel.
+- **After cutover:** a short summary and a call for anomalies from support.
+
+## 8. Test plan
+
+1. Rehearse the full cutover twice on the staging copy, with a production-sized dataset restored from the last month's snapshot.
+2. Replay one hour of production traffic against the sharded layout and compare response bodies.
+3. Practice the rollback once, timed.
+4. Inject a shard primary failure during dual-write in staging and confirm automatic promotion of the replica.
+
+## 9. Conditions on approval
+
+- The second rehearsal must complete within the 20 minute budget.
+- Finance Systems must sign off on the checksum approach for the year-end audit.
+- The three warehouse-bound queries must be in production before phase 2.
+
+## 10. Open items
+
+- Decide whether to enable `synchronous_commit = remote_write` on shard replicas. Current lean is no, because of the latency cost.
+- Confirm retention of the replication slots during the observation period to avoid WAL growth.

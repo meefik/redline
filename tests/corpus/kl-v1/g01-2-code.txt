@@ -1,0 +1,329 @@
+"""
+SparseKit.jl - a small compressed-sparse-row toolkit: assembly from triplets,
+matvec, incomplete Cholesky IC(0), preconditioned conjugate gradients, and
+a reverse Cuthill-McKee reordering. Written for symmetric positive definite
+systems from 2-D finite-difference stencils; nothing here is tuned for
+general matrices and the IC(0) factorisation will fail loudly on indefinite
+input instead of patching the diagonal behind the user's back.
+"""
+module SparseKit
+
+export CSR, from_triplets, matvec!, ic0, ic_apply!, pcg, rcm_order, permute_sym,
+       laplacian_2d, SolveResult
+
+# Row-compressed storage. Column indices are sorted within each row, which
+# ic0 relies on for its merge-style sparse dot products.
+struct CSR
+    n::Int
+    rowptr::Vector{Int}
+    colidx::Vector{Int}
+    vals::Vector{Float64}
+end
+
+struct SolveResult
+    x::Vector{Float64}
+    iters::Int
+    relres::Float64
+    converged::Bool
+end
+
+"""
+    from_triplets(n, I, J, V) -> CSR
+
+Assemble an n-by-n matrix; duplicate (i, j) entries are summed, as in
+finite-element assembly. Entries that sum to exactly zero are kept so that
+the sparsity pattern is a function of the index lists only.
+"""
+function from_triplets(n::Int, I::Vector{Int}, J::Vector{Int}, V::Vector{Float64})
+    length(I) == length(J) == length(V) || throw(ArgumentError("length mismatch"))
+    counts = zeros(Int, n + 1)
+    for i in I
+        1 <= i <= n || throw(BoundsError(counts, i))
+        counts[i + 1] += 1
+    end
+    rowptr = cumsum(counts) .+ 1
+    rowptr[1] = 1
+    # Bucket by row, then sort and merge each row separately.
+    cursor = copy(rowptr)
+    cols = Vector{Int}(undef, length(I))
+    vals = Vector{Float64}(undef, length(I))
+    for k in eachindex(I)
+        p = cursor[I[k]]
+        cols[p] = J[k]
+        vals[p] = V[k]
+        cursor[I[k]] += 1
+    end
+    outptr = Vector{Int}(undef, n + 1)
+    outcol = Int[]
+    outval = Float64[]
+    sizehint!(outcol, length(I))
+    sizehint!(outval, length(I))
+    outptr[1] = 1
+    for r in 1:n
+        lo, hi = rowptr[r], rowptr[r + 1] - 1
+        seg = sortperm(view(cols, lo:hi))
+        prev = 0
+        for s in seg
+            c = cols[lo + s - 1]
+            v = vals[lo + s - 1]
+            if c == prev
+                outval[end] += v
+            else
+                push!(outcol, c)
+                push!(outval, v)
+                prev = c
+            end
+        end
+        outptr[r + 1] = length(outcol) + 1
+    end
+    return CSR(n, outptr, outcol, outval)
+end
+
+function matvec!(y::Vector{Float64}, A::CSR, x::Vector{Float64})
+    @inbounds for i in 1:A.n
+        s = 0.0
+        for p in A.rowptr[i]:(A.rowptr[i + 1] - 1)
+            s += A.vals[p] * x[A.colidx[p]]
+        end
+        y[i] = s
+    end
+    return y
+end
+
+"""
+Five-point Laplacian on an nx-by-ny grid with Dirichlet boundaries, scaled by
+(1 + anisotropy) in the y direction. Row-major numbering: id = (j-1)*nx + i.
+"""
+function laplacian_2d(nx::Int, ny::Int; anisotropy::Float64 = 0.0)
+    ey = 1.0 + anisotropy
+    I = Int[]; J = Int[]; V = Float64[]
+    id(i, j) = (j - 1) * nx + i
+    for j in 1:ny, i in 1:nx
+        r = id(i, j)
+        push!(I, r); push!(J, r); push!(V, 2.0 + 2.0 * ey)
+        i > 1  && (push!(I, r); push!(J, id(i - 1, j)); push!(V, -1.0))
+        i < nx && (push!(I, r); push!(J, id(i + 1, j)); push!(V, -1.0))
+        j > 1  && (push!(I, r); push!(J, id(i, j - 1)); push!(V, -ey))
+        j < ny && (push!(I, r); push!(J, id(i, j + 1)); push!(V, -ey))
+    end
+    return from_triplets(nx * ny, I, J, V)
+end
+
+"""
+    ic0(A) -> CSR
+
+Incomplete Cholesky with zero fill, returned as the lower triangle L (with
+diagonal) in CSR form so that A ~ L * L'. Throws on a non-positive pivot.
+"""
+function ic0(A::CSR)
+    n = A.n
+    ptr = Int[1]
+    col = Int[]
+    val = Float64[]
+    diagpos = zeros(Int, n)
+    for i in 1:n
+        # Copy the lower-triangular part of row i of A.
+        for p in A.rowptr[i]:(A.rowptr[i + 1] - 1)
+            j = A.colidx[p]
+            if j <= i
+                push!(col, j)
+                push!(val, A.vals[p])
+            end
+        end
+        lo = ptr[end]
+        hi = length(col)
+        for q in lo:hi
+            j = col[q]
+            # s = A_ij - sum_{k<j} L_ik L_jk, merging rows i and j of L.
+            s = val[q]
+            a, aend = lo, q - 1
+            b, bend = ptr[j], ptr[j + 1] - 1
+            while a <= aend && b <= bend
+                ca, cb = col[a], col[b]
+                if ca == cb
+                    cb < j && (s -= val[a] * val[b])
+                    a += 1; b += 1
+                elseif ca < cb
+                    a += 1
+                else
+                    b += 1
+                end
+            end
+            if j < i
+                val[q] = s / val[diagpos[j]]
+            else
+                s > 0 || error("IC(0) breakdown at row $i: pivot $s")
+                val[q] = sqrt(s)
+                diagpos[i] = q
+            end
+        end
+        push!(ptr, hi + 1)
+    end
+    return CSR(n, ptr, col, val)
+end
+
+"Solve L L' z = r in place of z, given the IC(0) factor L (lower, CSR)."
+function ic_apply!(z::Vector{Float64}, L::CSR, r::Vector{Float64})
+    n = L.n
+    # Forward substitution L y = r.
+    @inbounds for i in 1:n
+        s = r[i]
+        hi = L.rowptr[i + 1] - 1      # diagonal is the last entry of the row
+        for p in L.rowptr[i]:(hi - 1)
+            s -= L.vals[p] * z[L.colidx[p]]
+        end
+        z[i] = s / L.vals[hi]
+    end
+    # Backward substitution L' z = y, walking rows from the bottom and
+    # scattering, which avoids storing L transposed.
+    @inbounds for i in n:-1:1
+        hi = L.rowptr[i + 1] - 1
+        z[i] /= L.vals[hi]
+        zi = z[i]
+        for p in L.rowptr[i]:(hi - 1)
+            z[L.colidx[p]] -= L.vals[p] * zi
+        end
+    end
+    return z
+end
+
+"""
+    pcg(A, b; M = nothing, tol = 1e-10, maxit = 2n) -> SolveResult
+
+Preconditioned conjugate gradients. M is an IC(0) factor from `ic0`, or
+`nothing` for plain CG. Convergence is declared on the true relative
+residual ||b - A x|| / ||b||, recomputed every 50 iterations to stop the
+recursive residual from drifting away from it.
+"""
+function pcg(A::CSR, b::Vector{Float64}; M::Union{CSR,Nothing} = nothing,
+             tol::Float64 = 1e-10, maxit::Int = 2 * A.n)
+    n = A.n
+    x = zeros(n)
+    r = copy(b)
+    z = similar(r)
+    q = similar(r)
+    bnorm = sqrt(sum(abs2, b))
+    bnorm == 0 && return SolveResult(x, 0, 0.0, true)
+    M === nothing ? copyto!(z, r) : ic_apply!(z, M, r)
+    p = copy(z)
+    rz = sum(r .* z)
+    relres = 1.0
+    for it in 1:maxit
+        matvec!(q, A, p)
+        alpha = rz / sum(p .* q)
+        x .+= alpha .* p
+        r .-= alpha .* q
+        if it % 50 == 0
+            matvec!(q, A, x)
+            r .= b .- q
+        end
+        relres = sqrt(sum(abs2, r)) / bnorm
+        relres < tol && return SolveResult(x, it, relres, true)
+        M === nothing ? copyto!(z, r) : ic_apply!(z, M, r)
+        rz_new = sum(r .* z)
+        p .= z .+ (rz_new / rz) .* p
+        rz = rz_new
+    end
+    return SolveResult(x, maxit, relres, false)
+end
+
+"""
+    rcm_order(A) -> Vector{Int}
+
+Reverse Cuthill-McKee ordering of the (assumed structurally symmetric)
+graph of A. Starts each component from a minimum-degree vertex, a cheaper
+substitute for a true pseudo-peripheral search that is adequate on grids.
+"""
+function rcm_order(A::CSR)
+    n = A.n
+    deg = [A.rowptr[i + 1] - A.rowptr[i] for i in 1:n]
+    seen = falses(n)
+    order = Int[]
+    sizehint!(order, n)
+    for start in sortperm(deg)
+        seen[start] && continue
+        seen[start] = true
+        head = length(order) + 1
+        push!(order, start)
+        while head <= length(order)
+            v = order[head]; head += 1
+            nbrs = Int[]
+            for p in A.rowptr[v]:(A.rowptr[v + 1] - 1)
+                w = A.colidx[p]
+                if !seen[w]
+                    seen[w] = true
+                    push!(nbrs, w)
+                end
+            end
+            sort!(nbrs, by = w -> deg[w])
+            append!(order, nbrs)
+        end
+    end
+    return reverse(order)
+end
+
+"Return P A P' where row/column k of the result is row/column perm[k] of A."
+function permute_sym(A::CSR, perm::Vector{Int})
+    n = A.n
+    inv = Vector{Int}(undef, n)
+    for (k, p) in enumerate(perm)
+        inv[p] = k
+    end
+    I = Int[]; J = Int[]; V = Float64[]
+    for k in 1:n
+        r = perm[k]
+        for p in A.rowptr[r]:(A.rowptr[r + 1] - 1)
+            push!(I, k); push!(J, inv[A.colidx[p]]); push!(V, A.vals[p])
+        end
+    end
+    return from_triplets(n, I, J, V)
+end
+
+"Half-bandwidth: max |i - j| over stored entries."
+function bandwidth(A::CSR)
+    bw = 0
+    for i in 1:A.n, p in A.rowptr[i]:(A.rowptr[i + 1] - 1)
+        bw = max(bw, abs(i - A.colidx[p]))
+    end
+    return bw
+end
+
+end # module
+
+# ---------------------------------------------------------------- driver
+using .SparseKit
+
+function main()
+    nx, ny = 60, 45
+    A = laplacian_2d(nx, ny; anisotropy = 3.0)
+    n = A.n
+    # Manufactured solution so the true error is known, not just the residual.
+    xtrue = [sin(0.07 * k) + 0.3 * cos(0.011 * k^1.1) for k in 1:n]
+    b = zeros(n)
+    matvec!(b, A, xtrue)
+
+    plain = pcg(A, b; tol = 1e-10)
+    L = ic0(A)
+    pre = pcg(A, b; M = L, tol = 1e-10)
+
+    println("n = $n, nnz = $(length(A.vals))")
+    println("plain CG : iters = $(plain.iters), relres = $(plain.relres)")
+    println("IC(0)-CG : iters = $(pre.iters), relres = $(pre.relres)")
+    println("max |x - xtrue| = ", maximum(abs.(pre.x .- xtrue)))
+
+    perm = rcm_order(A)
+    B = permute_sym(A, perm)
+    println("bandwidth before/after RCM: ", SparseKit.bandwidth(A), " / ", SparseKit.bandwidth(B))
+    bp = b[perm]
+    res = pcg(B, bp; M = ic0(B), tol = 1e-10)
+    xback = similar(res.x)
+    xback[perm] = res.x
+    println("after RCM: iters = $(res.iters), max err = ", maximum(abs.(xback .- xtrue)))
+
+    @assert plain.converged && pre.converged && res.converged
+    @assert pre.iters < plain.iters
+    @assert maximum(abs.(xback .- xtrue)) < 1e-7
+    println("ok")
+end
+
+main()

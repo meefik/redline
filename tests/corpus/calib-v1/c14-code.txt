@@ -1,0 +1,246 @@
+# ---
+# title: Cohort retention analysis for a (synthetic) clinic network
+# kernelspec: python3
+# ---
+
+# %% [markdown]
+# # Retention analysis
+#
+# This script follows the cell layout used by notebook-aware editors: each
+# `# %%` line starts a cell. It builds a synthetic patient visit log, cleans
+# it, groups patients into monthly cohorts, and produces a retention matrix
+# plus a Kaplan-Meier style survival curve for "time until last visit".
+# Everything is generated here, so no real patient data is involved.
+
+# %%
+import dataclasses
+import datetime as dt
+import math
+from collections import defaultdict
+
+import numpy as np
+import pandas as pd
+
+SEED = 31337
+RNG = np.random.default_rng(SEED)
+START = dt.date(2022, 1, 1)
+END = dt.date(2023, 12, 31)
+
+pd.set_option("display.width", 110)
+pd.set_option("display.max_columns", 14)
+
+# %% [markdown]
+# ## 1. Simulate the raw log
+#
+# Each patient has a clinic, an enrolment date, and a personal "stickiness"
+# parameter that sets how likely they are to come back. Visits arrive as a
+# Poisson-like process whose rate decays with time since enrolment, and the
+# log is deliberately dirty: some clinic names are mis-cased, some dates are
+# swapped into the future, and some rows are duplicated.
+
+# %%
+CLINICS = ["Northgate", "Riverside", "Old Mill", "Harbour Road"]
+
+
+@dataclasses.dataclass
+class Patient:
+    pid: int
+    clinic: str
+    enrolled: dt.date
+    stickiness: float
+
+
+def make_patients(n: int) -> list[Patient]:
+    days = (END - START).days - 60
+    out = []
+    for pid in range(1, n + 1):
+        offset = int(RNG.integers(0, days))
+        out.append(Patient(
+            pid=pid,
+            clinic=str(RNG.choice(CLINICS, p=[0.35, 0.30, 0.20, 0.15])),
+            enrolled=START + dt.timedelta(days=offset),
+            stickiness=float(RNG.beta(3, 4)),
+        ))
+    return out
+
+
+def simulate_visits(patients):
+    rows = []
+    for p in patients:
+        day = 0
+        rate = 0.5 + 1.5 * p.stickiness   # expected visits per month at start
+        while True:
+            # Gap between visits grows as the patient settles in or drifts away.
+            mean_gap = 30.0 / rate * (1 + 0.12 * day / 30)
+            day += max(1, int(RNG.exponential(mean_gap)))
+            visit = p.enrolled + dt.timedelta(days=day)
+            if visit > END:
+                break
+            # Chance of dropping out after each visit.
+            if RNG.random() > 0.55 + 0.4 * p.stickiness:
+                break
+            rows.append((p.pid, p.clinic, visit))
+        rows.append((p.pid, p.clinic, p.enrolled))   # enrolment is a visit
+    return pd.DataFrame(rows, columns=["pid", "clinic", "visit_date"])
+
+
+patients = make_patients(2400)
+raw = simulate_visits(patients)
+print(raw.shape)
+raw.head()
+
+# %% [markdown]
+# ### Dirty the data
+#
+# A real export is never tidy. We inject three faults at known rates so we
+# can verify the cleaning step finds them.
+
+# %%
+dirty = raw.copy()
+
+# 1. Case and whitespace noise in clinic names (about 4 percent of rows).
+mask = RNG.random(len(dirty)) < 0.04
+dirty.loc[mask, "clinic"] = dirty.loc[mask, "clinic"].map(
+    lambda s: " " + s.upper() + " ")
+
+# 2. A few dates shifted a century into the future by a typo.
+bad = RNG.random(len(dirty)) < 0.003
+dirty["visit_date"] = pd.to_datetime(dirty["visit_date"])
+dirty.loc[bad, "visit_date"] += pd.DateOffset(years=100)
+
+# 3. Duplicated rows (retransmission).
+dups = dirty.sample(frac=0.02, random_state=SEED)
+dirty = pd.concat([dirty, dups], ignore_index=True)
+
+print(f"rows {len(dirty)}, injected bad dates {int(bad.sum())}, duplicates {len(dups)}")
+
+# %% [markdown]
+# ## 2. Clean it
+
+# %%
+def clean(df: pd.DataFrame, today=pd.Timestamp(END)) -> tuple[pd.DataFrame, dict]:
+    report = {"rows_in": len(df)}
+    df = df.copy()
+
+    canon = {c.lower(): c for c in CLINICS}
+    df["clinic"] = df["clinic"].str.strip().str.lower().map(canon)
+    report["unknown_clinic"] = int(df["clinic"].isna().sum())
+
+    future = df["visit_date"] > today
+    report["future_dates"] = int(future.sum())
+    df = df[~future & df["clinic"].notna()]
+
+    before = len(df)
+    df = df.drop_duplicates(["pid", "visit_date"])
+    report["duplicates"] = before - len(df)
+
+    report["rows_out"] = len(df)
+    return df.sort_values(["pid", "visit_date"]).reset_index(drop=True), report
+
+
+visits, report = clean(dirty)
+report
+
+# %% [markdown]
+# The injected faults come back with sensible counts. The number of
+# duplicates is slightly below the number we added, because a few of the
+# duplicated rows were also among the rows whose date was broken and had
+# already been dropped by the date filter.
+
+# %% [markdown]
+# ## 3. Cohorts and the retention matrix
+#
+# A *cohort* is the set of patients who enrolled in the same month. For each
+# cohort and each number of months since enrolment, retention is the share of
+# the cohort with at least one visit in that month.
+
+# %%
+first = visits.groupby("pid")["visit_date"].min().rename("first_visit")
+visits = visits.join(first, on="pid")
+visits["cohort"] = visits["first_visit"].dt.to_period("M")
+visits["age_months"] = (
+    (visits["visit_date"].dt.year - visits["first_visit"].dt.year) * 12
+    + visits["visit_date"].dt.month - visits["first_visit"].dt.month
+)
+
+active = (visits.groupby(["cohort", "age_months"])["pid"]
+          .nunique().unstack(fill_value=0))
+size = active[0]
+retention = active.div(size, axis=0).round(3)
+
+# Hide cells that lie beyond the end of the observation window; they are
+# unobserved, not zero.
+last_period = pd.Period(END, "M")
+for cohort in retention.index:
+    max_age = (last_period - cohort).n
+    retention.loc[cohort, retention.columns > max_age] = np.nan
+
+retention.iloc[:6, :9]
+
+# %%
+mean_curve = retention.mean(axis=0, skipna=True)
+for m in (1, 3, 6, 12):
+    print(f"month {m:2d}: {mean_curve.get(m, float('nan')):.3f}")
+
+# %% [markdown]
+# ## 4. Survival of the relationship
+#
+# For each patient, "duration" is the time from first to last visit. A
+# patient whose last visit is within 90 days of the end of the window is
+# treated as censored: we cannot tell whether they left or are just between
+# appointments.
+
+# %%
+span = visits.groupby("pid").agg(first=("visit_date", "min"),
+                                 last=("visit_date", "max"))
+span["duration"] = (span["last"] - span["first"]).dt.days
+span["censored"] = (pd.Timestamp(END) - span["last"]).dt.days <= 90
+
+
+def kaplan_meier(duration: np.ndarray, censored: np.ndarray):
+    """Return (times, survival) for the product-limit estimator."""
+    order = np.argsort(duration)
+    d, c = duration[order], censored[order]
+    at_risk = len(d)
+    surv, times, s = [], [], 1.0
+    i = 0
+    while i < len(d):
+        t = d[i]
+        j = i
+        events = 0
+        while j < len(d) and d[j] == t:
+            events += 0 if c[j] else 1
+            j += 1
+        if events:
+            s *= 1 - events / at_risk
+            times.append(t)
+            surv.append(s)
+        at_risk -= j - i
+        i = j
+    return np.array(times), np.array(surv)
+
+
+times, surv = kaplan_meier(span["duration"].to_numpy(), span["censored"].to_numpy())
+median_idx = np.argmax(surv <= 0.5) if (surv <= 0.5).any() else None
+print("median relationship length:",
+      f"{times[median_idx]} days" if median_idx is not None else "not reached")
+
+# %% [markdown]
+# ## 5. By clinic
+#
+# Finally, compare clinics by the share of patients still active at six
+# months. We use a simple normal-approximation interval; with a few hundred
+# patients per clinic the approximation is adequate.
+
+# %%
+six = span.join(patients_df := pd.DataFrame(
+    [(p.pid, p.clinic) for p in patients], columns=["pid", "clinic"]
+).set_index("pid"))
+six["alive_6m"] = (six["duration"] >= 180) | six["censored"]
+rows = []
+for clinic, g in six.groupby("clinic"):
+    p = g["alive_6m"].mean()
+    se = math.sqrt(p * (1 - p) / len(g))
+    rows.append((clinic, len(g), p, p - 1.96 * se, p + 1.96 * se))
+table = pd.DataFrame(rows, columns=["clinic", "n", "share", "lo", "hi"]).round(3)
+table

@@ -1,0 +1,457 @@
+# ---------------------------------------------------------------------------
+# main.tf -- "lanternfish" edge cache + ingest tier, region eu-north-1
+# ---------------------------------------------------------------------------
+terraform {
+  required_version = ">= 1.7.4, < 1.10.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.61"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
+  }
+
+  backend "s3" {
+    bucket         = "lanternfish-tfstate-4c1e"
+    key            = "edge/eu-north-1/terraform.tfstate"
+    region         = "eu-north-1"
+    dynamodb_table = "lanternfish-tflock"
+    encrypt        = true
+  }
+}
+
+provider "aws" {
+  region = var.region
+
+  default_tags {
+    tags = {
+      Project     = "lanternfish"
+      Environment = var.environment
+      ManagedBy   = "terraform"
+      CostCentre  = var.cost_centre
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# variables.tf
+# ---------------------------------------------------------------------------
+variable "region" {
+  type    = string
+  default = "eu-north-1"
+}
+
+variable "environment" {
+  type        = string
+  description = "One of dev, stage, prod."
+  validation {
+    condition     = contains(["dev", "stage", "prod"], var.environment)
+    error_message = "environment must be dev, stage or prod."
+  }
+}
+
+variable "cost_centre" {
+  type    = string
+  default = "CC-4471"
+}
+
+variable "vpc_cidr" {
+  type    = string
+  default = "10.62.0.0/16"
+}
+
+variable "azs" {
+  type    = list(string)
+  default = ["eu-north-1a", "eu-north-1b", "eu-north-1c"]
+}
+
+variable "ingest" {
+  description = "Sizing for the ingest autoscaling group."
+  type = object({
+    instance_type = string
+    min           = number
+    max           = number
+    cpu_target    = number
+  })
+  default = {
+    instance_type = "c7g.xlarge"
+    min           = 3
+    max           = 18
+    cpu_target    = 55
+  }
+}
+
+variable "cache_node_type" {
+  type    = string
+  default = "cache.r7g.large"
+}
+
+variable "allowed_admin_cidrs" {
+  type    = list(string)
+  default = ["203.0.113.40/29", "198.51.100.12/32"]
+}
+
+# ---------------------------------------------------------------------------
+# network.tf
+# ---------------------------------------------------------------------------
+locals {
+  name_prefix = "lf-${var.environment}"
+  public_cidrs  = [for i, az in var.azs : cidrsubnet(var.vpc_cidr, 8, i)]
+  private_cidrs = [for i, az in var.azs : cidrsubnet(var.vpc_cidr, 8, i + 10)]
+  data_cidrs    = [for i, az in var.azs : cidrsubnet(var.vpc_cidr, 8, i + 20)]
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = var.vpc_cidr
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+
+  tags = { Name = "${local.name_prefix}-vpc" }
+}
+
+resource "aws_internet_gateway" "main" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "${local.name_prefix}-igw" }
+}
+
+resource "aws_subnet" "public" {
+  count                   = length(var.azs)
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = local.public_cidrs[count.index]
+  availability_zone       = var.azs[count.index]
+  map_public_ip_on_launch = false
+
+  tags = { Name = "${local.name_prefix}-public-${count.index}", Tier = "public" }
+}
+
+resource "aws_subnet" "private" {
+  count             = length(var.azs)
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = local.private_cidrs[count.index]
+  availability_zone = var.azs[count.index]
+
+  tags = { Name = "${local.name_prefix}-private-${count.index}", Tier = "private" }
+}
+
+resource "aws_subnet" "data" {
+  count             = length(var.azs)
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = local.data_cidrs[count.index]
+  availability_zone = var.azs[count.index]
+
+  tags = { Name = "${local.name_prefix}-data-${count.index}", Tier = "data" }
+}
+
+resource "aws_eip" "nat" {
+  count  = var.environment == "prod" ? length(var.azs) : 1
+  domain = "vpc"
+}
+
+resource "aws_nat_gateway" "main" {
+  count         = var.environment == "prod" ? length(var.azs) : 1
+  allocation_id = aws_eip.nat[count.index].id
+  subnet_id     = aws_subnet.public[count.index].id
+
+  depends_on = [aws_internet_gateway.main]
+}
+
+resource "aws_route_table" "private" {
+  count  = length(var.azs)
+  vpc_id = aws_vpc.main.id
+
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.main[var.environment == "prod" ? count.index : 0].id
+  }
+}
+
+resource "aws_route_table_association" "private" {
+  count          = length(var.azs)
+  subnet_id      = aws_subnet.private[count.index].id
+  route_table_id = aws_route_table.private[count.index].id
+}
+
+# ---------------------------------------------------------------------------
+# security.tf
+# ---------------------------------------------------------------------------
+resource "aws_security_group" "alb" {
+  name_prefix = "${local.name_prefix}-alb-"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    description = "https from the world"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = [var.vpc_cidr]
+  }
+
+  lifecycle { create_before_destroy = true }
+}
+
+resource "aws_security_group" "ingest" {
+  name_prefix = "${local.name_prefix}-ingest-"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    description     = "app port from alb"
+    from_port       = 8443
+    to_port         = 8443
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb.id]
+  }
+
+  ingress {
+    description = "ssh from admin ranges"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = var.allowed_admin_cidrs
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  lifecycle { create_before_destroy = true }
+}
+
+resource "aws_security_group" "cache" {
+  name_prefix = "${local.name_prefix}-cache-"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    description     = "redis from ingest"
+    from_port       = 6379
+    to_port         = 6379
+    protocol        = "tcp"
+    security_groups = [aws_security_group.ingest.id]
+  }
+}
+
+# ---------------------------------------------------------------------------
+# cache.tf
+# ---------------------------------------------------------------------------
+resource "random_password" "cache_auth" {
+  length  = 40
+  special = false
+}
+
+resource "aws_elasticache_subnet_group" "cache" {
+  name       = "${local.name_prefix}-cache"
+  subnet_ids = aws_subnet.data[*].id
+}
+
+resource "aws_elasticache_replication_group" "cache" {
+  replication_group_id       = "${local.name_prefix}-edge"
+  description                = "lanternfish hot-object cache"
+  node_type                  = var.cache_node_type
+  engine                     = "redis"
+  engine_version             = "7.1"
+  parameter_group_name       = "default.redis7.cluster.on"
+  num_node_groups            = var.environment == "prod" ? 4 : 1
+  replicas_per_node_group    = var.environment == "prod" ? 2 : 1
+  automatic_failover_enabled = true
+  multi_az_enabled           = true
+  at_rest_encryption_enabled = true
+  transit_encryption_enabled = true
+  auth_token                 = random_password.cache_auth.result
+  subnet_group_name          = aws_elasticache_subnet_group.cache.name
+  security_group_ids         = [aws_security_group.cache.id]
+  snapshot_retention_limit   = var.environment == "prod" ? 5 : 0
+  maintenance_window         = "tue:02:10-tue:03:00"
+
+  lifecycle {
+    ignore_changes = [num_node_groups]
+  }
+}
+
+# ---------------------------------------------------------------------------
+# ingest.tf
+# ---------------------------------------------------------------------------
+data "aws_ssm_parameter" "al2023_arm" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+}
+
+resource "aws_iam_role" "ingest" {
+  name = "${local.name_prefix}-ingest"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "ec2.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "ingest_spool" {
+  name = "spool-access"
+  role = aws_iam_role.ingest.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:AbortMultipartUpload"]
+        Resource = "${aws_s3_bucket.spool.arn}/incoming/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = aws_sqs_queue.fanout.arn
+      }
+    ]
+  })
+}
+
+resource "aws_iam_instance_profile" "ingest" {
+  name = "${local.name_prefix}-ingest"
+  role = aws_iam_role.ingest.name
+}
+
+resource "aws_launch_template" "ingest" {
+  name_prefix            = "${local.name_prefix}-ingest-"
+  image_id               = data.aws_ssm_parameter.al2023_arm.value
+  instance_type          = var.ingest.instance_type
+  vpc_security_group_ids = [aws_security_group.ingest.id]
+
+  iam_instance_profile {
+    name = aws_iam_instance_profile.ingest.name
+  }
+
+  metadata_options {
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  block_device_mappings {
+    device_name = "/dev/xvda"
+    ebs {
+      volume_size = 40
+      volume_type = "gp3"
+      iops        = 4000
+      encrypted   = true
+    }
+  }
+
+  user_data = base64encode(templatefile("${path.module}/ingest.sh.tftpl", {
+    cache_endpoint = aws_elasticache_replication_group.cache.configuration_endpoint_address
+    queue_url      = aws_sqs_queue.fanout.url
+    env            = var.environment
+  }))
+}
+
+resource "aws_autoscaling_group" "ingest" {
+  name                = "${local.name_prefix}-ingest"
+  min_size            = var.ingest.min
+  max_size            = var.ingest.max
+  vpc_zone_identifier = aws_subnet.private[*].id
+  target_group_arns   = [aws_lb_target_group.ingest.arn]
+  health_check_type   = "ELB"
+
+  launch_template {
+    id      = aws_launch_template.ingest.id
+    version = "$Latest"
+  }
+
+  instance_refresh {
+    strategy = "Rolling"
+    preferences {
+      min_healthy_percentage = 75
+      instance_warmup        = 90
+    }
+  }
+
+  tag {
+    key                 = "Name"
+    value               = "${local.name_prefix}-ingest"
+    propagate_at_launch = true
+  }
+}
+
+# ---------------------------------------------------------------------------
+# edge.tf
+# ---------------------------------------------------------------------------
+resource "aws_lb" "edge" {
+  name               = "${local.name_prefix}-edge"
+  load_balancer_type = "application"
+  subnets            = aws_subnet.public[*].id
+  security_groups    = [aws_security_group.alb.id]
+  idle_timeout       = 75
+  drop_invalid_header_fields = true
+}
+
+resource "aws_lb_target_group" "ingest" {
+  name_prefix = "lfing-"
+  port        = 8443
+  protocol    = "HTTPS"
+  vpc_id      = aws_vpc.main.id
+
+  health_check {
+    path                = "/healthz"
+    matcher             = "200"
+    interval            = 15
+    unhealthy_threshold = 3
+  }
+
+  deregistration_delay = 45
+
+  lifecycle { create_before_destroy = true }
+}
+
+resource "aws_s3_bucket" "spool" {
+  bucket = "lanternfish-${var.environment}-spool-9d3a"
+}
+
+resource "aws_sqs_queue" "fanout_dlq" {
+  name                      = "${local.name_prefix}-fanout-dlq"
+  message_retention_seconds = 1209600
+}
+
+resource "aws_sqs_queue" "fanout" {
+  name                       = "${local.name_prefix}-fanout"
+  visibility_timeout_seconds = 120
+
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.fanout_dlq.arn
+    maxReceiveCount     = 6
+  })
+}
+
+# ---------------------------------------------------------------------------
+# outputs.tf
+# ---------------------------------------------------------------------------
+output "alb_dns_name" {
+  value = aws_lb.edge.dns_name
+}
+
+output "cache_configuration_endpoint" {
+  value     = aws_elasticache_replication_group.cache.configuration_endpoint_address
+  sensitive = false
+}
+
+output "cache_auth_token" {
+  value     = random_password.cache_auth.result
+  sensitive = true
+}
+
+output "spool_bucket" {
+  value = aws_s3_bucket.spool.bucket
+}

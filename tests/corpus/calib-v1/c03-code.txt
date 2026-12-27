@@ -1,0 +1,351 @@
+//! frame_codec.rs
+//!
+//! Parser and builder for the "tallow" link-layer frame used between buoy
+//! gateways and the shore concentrator.  A frame looks like this on the wire:
+//!
+//! ```text
+//!  0       1       2       3       4
+//!  +-------+-------+-------+-------+
+//!  | SYNC  | VER|F | LEN (be16)    |
+//!  +-------+-------+-------+-------+
+//!  | SEQ (be16)    | SRC   | DST   |
+//!  +-------+-------+-------+-------+
+//!  | payload (LEN bytes) ...       |
+//!  +-------------------------------+
+//!  | CRC-16/KERMIT (le16)          |
+//!  +-------------------------------+
+//! ```
+//!
+//! The high nibble of byte 1 is the protocol version, the low nibble is a set
+//! of flags.  Payloads may be at most 1,024 bytes.  The parser never copies the
+//! payload: it hands back a borrowed slice into the caller's buffer.
+
+use std::fmt;
+
+pub const SYNC: u8 = 0xA7;
+pub const HEADER_LEN: usize = 8;
+pub const TRAILER_LEN: usize = 2;
+pub const MAX_PAYLOAD: usize = 1024;
+pub const VERSION: u8 = 2;
+
+/// Flag bits carried in the low nibble of the version byte.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Flags(u8);
+
+impl Flags {
+    pub const ACK_REQUESTED: Flags = Flags(0b0001);
+    pub const RETRANSMIT: Flags = Flags(0b0010);
+    pub const FRAGMENT: Flags = Flags(0b0100);
+    pub const LAST_FRAGMENT: Flags = Flags(0b1000);
+
+    pub const fn empty() -> Self {
+        Flags(0)
+    }
+
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub const fn contains(self, other: Flags) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn union(self, other: Flags) -> Flags {
+        Flags(self.0 | other.0)
+    }
+}
+
+impl fmt::Debug for Flags {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = [
+            (Flags::ACK_REQUESTED, "ACK"),
+            (Flags::RETRANSMIT, "RTX"),
+            (Flags::FRAGMENT, "FRAG"),
+            (Flags::LAST_FRAGMENT, "LAST"),
+        ];
+        let mut first = true;
+        write!(f, "Flags(")?;
+        for (flag, name) in names {
+            if self.contains(flag) {
+                if !first {
+                    write!(f, "|")?;
+                }
+                write!(f, "{name}")?;
+                first = false;
+            }
+        }
+        if first {
+            write!(f, "-")?;
+        }
+        write!(f, ")")
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FrameError {
+    /// Fewer bytes than the smallest possible frame.
+    Truncated { have: usize, need: usize },
+    BadSync(u8),
+    UnsupportedVersion(u8),
+    PayloadTooLong(usize),
+    BadChecksum { expected: u16, computed: u16 },
+}
+
+impl fmt::Display for FrameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FrameError::Truncated { have, need } => {
+                write!(f, "frame truncated: have {have} bytes, need {need}")
+            }
+            FrameError::BadSync(b) => write!(f, "bad sync byte 0x{b:02x}"),
+            FrameError::UnsupportedVersion(v) => write!(f, "unsupported version {v}"),
+            FrameError::PayloadTooLong(n) => {
+                write!(f, "payload of {n} bytes exceeds limit of {MAX_PAYLOAD}")
+            }
+            FrameError::BadChecksum { expected, computed } => write!(
+                f,
+                "checksum mismatch: frame says {expected:#06x}, computed {computed:#06x}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FrameError {}
+
+/// A parsed frame borrowing its payload from the input buffer.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Frame<'a> {
+    pub flags: Flags,
+    pub seq: u16,
+    pub src: u8,
+    pub dst: u8,
+    pub payload: &'a [u8],
+}
+
+/// CRC-16/KERMIT (poly 0x1021 reflected, init 0, no final xor), table driven.
+const fn make_crc_table() -> [u16; 256] {
+    let mut table = [0u16; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = i as u16;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0x8408 } else { crc >> 1 };
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+}
+
+static CRC_TABLE: [u16; 256] = make_crc_table();
+
+pub fn crc16(data: &[u8]) -> u16 {
+    data.iter().fold(0u16, |crc, &b| {
+        (crc >> 8) ^ CRC_TABLE[((crc ^ b as u16) & 0xff) as usize]
+    })
+}
+
+impl<'a> Frame<'a> {
+    /// Parse exactly one frame from the front of `buf`.  On success returns the
+    /// frame and the number of bytes it occupied, so a caller can loop over a
+    /// buffer holding several back-to-back frames.
+    pub fn parse(buf: &'a [u8]) -> Result<(Frame<'a>, usize), FrameError> {
+        const MIN: usize = HEADER_LEN + TRAILER_LEN;
+        if buf.len() < MIN {
+            return Err(FrameError::Truncated { have: buf.len(), need: MIN });
+        }
+        if buf[0] != SYNC {
+            return Err(FrameError::BadSync(buf[0]));
+        }
+        let version = buf[1] >> 4;
+        if version != VERSION {
+            return Err(FrameError::UnsupportedVersion(version));
+        }
+        let flags = Flags(buf[1] & 0x0f);
+        let len = u16::from_be_bytes([buf[2], buf[3]]) as usize;
+        if len > MAX_PAYLOAD {
+            return Err(FrameError::PayloadTooLong(len));
+        }
+        let total = HEADER_LEN + len + TRAILER_LEN;
+        if buf.len() < total {
+            return Err(FrameError::Truncated { have: buf.len(), need: total });
+        }
+
+        let body_end = HEADER_LEN + len;
+        let computed = crc16(&buf[..body_end]);
+        let expected = u16::from_le_bytes([buf[body_end], buf[body_end + 1]]);
+        if computed != expected {
+            return Err(FrameError::BadChecksum { expected, computed });
+        }
+
+        let frame = Frame {
+            flags,
+            seq: u16::from_be_bytes([buf[4], buf[5]]),
+            src: buf[6],
+            dst: buf[7],
+            payload: &buf[HEADER_LEN..body_end],
+        };
+        Ok((frame, total))
+    }
+
+    /// Append the encoded frame to `out`.
+    pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), FrameError> {
+        if self.payload.len() > MAX_PAYLOAD {
+            return Err(FrameError::PayloadTooLong(self.payload.len()));
+        }
+        let start = out.len();
+        out.reserve(HEADER_LEN + self.payload.len() + TRAILER_LEN);
+        out.push(SYNC);
+        out.push((VERSION << 4) | self.flags.bits());
+        out.extend_from_slice(&(self.payload.len() as u16).to_be_bytes());
+        out.extend_from_slice(&self.seq.to_be_bytes());
+        out.push(self.src);
+        out.push(self.dst);
+        out.extend_from_slice(self.payload);
+        let crc = crc16(&out[start..]);
+        out.extend_from_slice(&crc.to_le_bytes());
+        Ok(())
+    }
+}
+
+/// Iterates over frames in a byte stream, resynchronising after corruption by
+/// scanning forward to the next sync byte.  Errors are yielded, not swallowed,
+/// so the caller can count them.
+pub struct FrameStream<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> FrameStream<'a> {
+    pub fn new(buf: &'a [u8]) -> Self {
+        FrameStream { rest: buf }
+    }
+}
+
+impl<'a> Iterator for FrameStream<'a> {
+    type Item = Result<Frame<'a>, FrameError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        match Frame::parse(self.rest) {
+            Ok((frame, used)) => {
+                self.rest = &self.rest[used..];
+                Some(Ok(frame))
+            }
+            Err(FrameError::Truncated { .. }) => {
+                // A partial frame at the end of the buffer: stop, the caller
+                // will present more bytes later.
+                self.rest = &[];
+                None
+            }
+            Err(e) => {
+                // Skip at least one byte, then jump to the next sync marker.
+                let skip = self.rest[1..]
+                    .iter()
+                    .position(|&b| b == SYNC)
+                    .map(|p| p + 1)
+                    .unwrap_or(self.rest.len());
+                self.rest = &self.rest[skip..];
+                Some(Err(e))
+            }
+        }
+    }
+}
+
+/// Reassembles fragmented payloads keyed by (src, dst).  Fragments must arrive
+/// in sequence order; a gap discards the partial message.
+#[derive(Default)]
+pub struct Reassembler {
+    partial: Vec<((u8, u8), u16, Vec<u8>)>,
+}
+
+impl Reassembler {
+    pub fn push(&mut self, f: &Frame<'_>) -> Option<Vec<u8>> {
+        if !f.flags.contains(Flags::FRAGMENT) {
+            return Some(f.payload.to_vec());
+        }
+        let key = (f.src, f.dst);
+        let slot = self.partial.iter().position(|(k, _, _)| *k == key);
+        match slot {
+            None => {
+                self.partial.push((key, f.seq, f.payload.to_vec()));
+                if f.flags.contains(Flags::LAST_FRAGMENT) {
+                    return self.partial.pop().map(|(_, _, data)| data);
+                }
+                None
+            }
+            Some(i) => {
+                let (_, last_seq, data) = &mut self.partial[i];
+                if f.seq != last_seq.wrapping_add(1) {
+                    self.partial.swap_remove(i);
+                    return None;
+                }
+                *last_seq = f.seq;
+                data.extend_from_slice(f.payload);
+                if f.flags.contains(Flags::LAST_FRAGMENT) {
+                    return Some(self.partial.swap_remove(i).2);
+                }
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(seq: u16, flags: Flags, payload: &[u8]) -> Vec<u8> {
+        let f = Frame { flags, seq, src: 3, dst: 9, payload };
+        let mut v = Vec::new();
+        f.encode_into(&mut v).unwrap();
+        v
+    }
+
+    #[test]
+    fn crc_known_value() {
+        assert_eq!(crc16(b"123456789"), 0x2189);
+    }
+
+    #[test]
+    fn roundtrip() {
+        let bytes = sample(41, Flags::ACK_REQUESTED, b"depth=312.4;temp=3.1");
+        let (frame, used) = Frame::parse(&bytes).unwrap();
+        assert_eq!(used, bytes.len());
+        assert_eq!(frame.seq, 41);
+        assert_eq!(frame.payload, b"depth=312.4;temp=3.1");
+        assert!(frame.flags.contains(Flags::ACK_REQUESTED));
+    }
+
+    #[test]
+    fn detects_corruption() {
+        let mut bytes = sample(1, Flags::empty(), b"hello");
+        bytes[HEADER_LEN + 1] ^= 0x40;
+        assert!(matches!(Frame::parse(&bytes), Err(FrameError::BadChecksum { .. })));
+    }
+
+    #[test]
+    fn stream_resyncs_after_garbage() {
+        let mut buf = vec![0x00, 0x11, 0x22];
+        buf.extend(sample(7, Flags::empty(), b"one"));
+        buf.extend([0xde, 0xad]);
+        buf.extend(sample(8, Flags::empty(), b"two"));
+        let items: Vec<_> = FrameStream::new(&buf).collect();
+        let good: Vec<_> = items.iter().filter_map(|r| r.as_ref().ok()).collect();
+        assert_eq!(good.len(), 2);
+        assert_eq!(good[1].payload, b"two");
+    }
+
+    #[test]
+    fn reassembles_fragments() {
+        let a = sample(10, Flags::FRAGMENT, b"abc");
+        let b = sample(11, Flags::FRAGMENT.union(Flags::LAST_FRAGMENT), b"def");
+        let mut r = Reassembler::default();
+        assert!(r.push(&Frame::parse(&a).unwrap().0).is_none());
+        let out = r.push(&Frame::parse(&b).unwrap().0).unwrap();
+        assert_eq!(out, b"abcdef");
+    }
+}

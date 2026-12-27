@@ -1,0 +1,228 @@
+#!/usr/bin/perl
+# tangle.pl -- digest the mess that the ferry-booking gateway writes to its logs.
+#
+# The gateway ("Skerry") writes THREE log formats into one file because three
+# different contractors touched it. We get:
+#
+#   A) 2019-03-04 12:01:55,412 INFO  [worker-7] booking ok ref=QX81F2 pax=3 vessel=Marta-K
+#   B) Mar  4 12:01:56 gw1 skerry[3321]: ERR timeout upstream=portal-b after 30012ms ref=QX81F3
+#   C) {"t":1551700917,"lvl":"warn","msg":"retry","ref":"QX81F4","n":2}   <- JSON, sometimes cut off mid-line
+#
+# plus blank lines, stack traces, a line that just says "heartbeat", and once a
+# line containing the word "pancakes" which nobody has explained.
+#
+# usage: tangle.pl [-y YEAR] [-t TOPN] [-q] logfile [logfile...]
+#        gzipped files are fine (.gz). stdin is "-".
+#
+# output: a summary on stdout; garbage lines go to tangle.rejects in cwd.
+
+use strict;
+use warnings;
+use Getopt::Std;
+use Time::Local qw(timegm);
+use POSIX qw(strftime floor);
+
+my %opt = (y => (gmtime)[5] + 1900, t => 5);
+getopts('y:t:q', \%opt) or die "bad options\n";
+
+my %MONTH = (Jan=>0,Feb=>1,Mar=>2,Apr=>3,May=>4,Jun=>5,
+             Jul=>6,Aug=>7,Sep=>8,Oct=>9,Nov=>10,Dec=>11);
+
+my (%by_level, %by_hour, %refs, %upstream_fail, %vessel_pax, %retries);
+my (@latencies, $total, $rejects, $first_ts, $last_ts, $in_trace);
+$total = $rejects = 0;
+
+open(my $rej, '>', 'tangle.rejects') or die "can't write rejects: $!\n";
+
+# --- helpers ---------------------------------------------------------------
+
+sub note_ts {
+    my ($ts) = @_;
+    return unless defined $ts;
+    $first_ts = $ts if !defined $first_ts || $ts < $first_ts;
+    $last_ts  = $ts if !defined $last_ts  || $ts > $last_ts;
+    # histogram by hour-of-day, UTC. the gateway claims "local" but is on UTC. i checked
+    $by_hour{ (gmtime $ts)[2] }++;
+}
+
+sub norm_level {
+    # contractor #2 wrote "ERR", #1 wrote "ERROR", #3 writes "error". one level to rule them
+    my $l = uc shift;
+    return 'ERROR' if $l =~ /^ERR(OR)?$/;
+    return 'WARN'  if $l =~ /^WARN(ING)?$/;
+    return $l;
+}
+
+sub open_any {
+    my ($path) = @_;
+    return \*STDIN if $path eq '-';
+    # piping through zcat is cheaper than learning IO::Uncompress::Gunzip. sue me
+    if ($path =~ /\.gz$/) {
+        open(my $fh, '-|', 'zcat', '--', $path) or die "zcat $path: $!\n";
+        return $fh;
+    }
+    open(my $fh, '<', $path) or die "$path: $!\n";
+    return $fh;
+}
+
+sub reject {
+    my ($why, $line) = @_;
+    $rejects++;
+    print $rej "[$why] $line\n";
+}
+
+# very small json grabber. NOT a parser. the lines are flat and sometimes truncated,
+# a real parser would die on the truncated ones and then we would lose the good fields
+sub jfield {
+    my ($line, $key) = @_;
+    if ($line =~ /"\Q$key\E"\s*:\s*"((?:[^"\\]|\\.)*)"/) { return $1; }
+    if ($line =~ /"\Q$key\E"\s*:\s*(-?\d+(?:\.\d+)?)/)    { return $1; }
+    return undef;
+}
+
+# --- per-line handlers -----------------------------------------------------
+
+sub handle_a {   # 2019-03-04 12:01:55,412 INFO  [worker-7] message...
+    my ($y,$mo,$d,$h,$mi,$s,$lvl,$rest) = @_;
+    my $ts = timegm($s,$mi,$h,$d,$mo-1,$y);
+    note_ts($ts);
+    $by_level{ norm_level($lvl) }++;
+    if ($rest =~ /booking ok ref=(\w+) pax=(\d+) vessel=([\w-]+)/) {
+        $refs{$1}++;
+        $vessel_pax{$3} += $2;
+    }
+    if ($rest =~ /ref=(\w+)/) { $refs{$1}++ if $rest !~ /booking ok/; }
+}
+
+sub handle_b {   # Mar  4 12:01:56 gw1 skerry[3321]: ERR timeout upstream=portal-b after 30012ms
+    my ($mon,$d,$h,$mi,$s,$host,$lvl,$rest) = @_;
+    return reject('badmonth', "$mon") unless exists $MONTH{$mon};
+    my $ts = timegm($s,$mi,$h,$d,$MONTH{$mon},$opt{y});
+    note_ts($ts);
+    my $L = norm_level($lvl);
+    $by_level{$L}++;
+    if ($rest =~ /timeout upstream=([\w-]+) after (\d+)ms/) {
+        $upstream_fail{$1}{timeouts}++;
+        push @latencies, $2;       # only timeouts have a number here. biased! see report note
+    }
+    elsif ($rest =~ /refused upstream=([\w-]+)/) {
+        $upstream_fail{$1}{refused}++;
+    }
+    $refs{$1}++ if $rest =~ /ref=(\w+)/;
+}
+
+sub handle_c {   # json
+    my ($line) = @_;
+    my $t   = jfield($line, 't');
+    my $lvl = jfield($line, 'lvl');
+    unless (defined $t && defined $lvl) {
+        return reject('json-truncated', $line);
+    }
+    note_ts($t);
+    $by_level{ norm_level($lvl) }++;
+    my $ref = jfield($line, 'ref');
+    $refs{$ref}++ if defined $ref;
+    my $msg = jfield($line, 'msg') // '';
+    if ($msg eq 'retry' && defined $ref) {
+        my $n = jfield($line, 'n') // 1;
+        $retries{$ref} = $n if !exists $retries{$ref} || $n > $retries{$ref};
+    }
+}
+
+# --- main loop -------------------------------------------------------------
+
+die "usage: $0 [-y YEAR] [-t TOPN] [-q] logfile...\n" unless @ARGV;
+
+for my $path (@ARGV) {
+    my $fh = open_any($path);
+    while (my $line = <$fh>) {
+        chomp $line;
+        $line =~ s/\r$//;           # one file came from a windows machine, thanks Dagny
+        next if $line =~ /^\s*$/;
+        $total++;
+
+        if ($line =~ /^\s+at\s|^Caused by:|^\t\.\.\. \d+ more/) {
+            $in_trace++;            # stack trace body, count but don't parse
+            next;
+        }
+        next if $line eq 'heartbeat';
+
+        if ($line =~ /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d),\d+\s+(\w+)\s+\[[^\]]*\]\s+(.*)$/) {
+            handle_a($1,$2,$3,$4,$5,$6,$7,$8);
+        }
+        elsif ($line =~ /^([A-Z][a-z]{2})\s+(\d{1,2}) (\d\d):(\d\d):(\d\d) (\S+) skerry\[\d+\]: (\w+) (.*)$/) {
+            handle_b($1,$2,$3,$4,$5,$6,$7,$8);
+        }
+        elsif ($line =~ /^\s*\{.*"t"\s*:/) {
+            handle_c($line);
+        }
+        else {
+            reject('unknown', $line);   # includes the pancakes line, which is right
+        }
+    }
+    close $fh unless $path eq '-';
+}
+close $rej;
+
+# --- statistics ------------------------------------------------------------
+
+sub percentile {
+    my ($p, @sorted) = @_;
+    return undef unless @sorted;
+    # nearest-rank. good enough, and it is what the ops dashboard does so we match it
+    my $rank = int($p / 100 * @sorted + 0.9999);
+    $rank = 1 if $rank < 1;
+    $rank = @sorted if $rank > @sorted;
+    return $sorted[$rank - 1];
+}
+
+my @lat = sort { $a <=> $b } @latencies;
+my $span = (defined $first_ts && defined $last_ts) ? $last_ts - $first_ts : 0;
+
+# --- report ----------------------------------------------------------------
+
+my $fmt = sub { defined $_[0] ? strftime('%Y-%m-%d %H:%M:%S', gmtime $_[0]) : 'n/a' };
+
+print "tangle: $total lines read, $rejects rejected, $in_trace stack-trace lines skipped\n";
+print "window: ", $fmt->($first_ts), " .. ", $fmt->($last_ts),
+      sprintf(" (%.1f h)\n", $span / 3600);
+print "\nlevels:\n";
+for my $l (sort { $by_level{$b} <=> $by_level{$a} } keys %by_level) {
+    printf "  %-6s %7d  %5.1f%%\n", $l, $by_level{$l}, 100 * $by_level{$l} / ($total || 1);
+}
+
+unless ($opt{q}) {
+    print "\nbusiest hours (UTC):\n";
+    my @hours = sort { $by_hour{$b} <=> $by_hour{$a} || $a <=> $b } keys %by_hour;
+    for my $h (@hours[0 .. ($opt{t} - 1 < $#hours ? $opt{t} - 1 : $#hours)]) {
+        printf "  %02d:00  %6d  %s\n", $h, $by_hour{$h}, '#' x floor(40 * $by_hour{$h} / $by_hour{$hours[0]});
+    }
+}
+
+print "\nupstream trouble:\n";
+if (%upstream_fail) {
+    for my $u (sort keys %upstream_fail) {
+        printf "  %-12s timeouts=%d refused=%d\n", $u,
+            $upstream_fail{$u}{timeouts} // 0, $upstream_fail{$u}{refused} // 0;
+    }
+} else {
+    print "  none. suspicious\n";
+}
+
+if (@lat) {
+    printf "\ntimeout latency (ms, timeouts ONLY so it is biased high): n=%d p50=%d p95=%d max=%d\n",
+        scalar @lat, percentile(50, @lat), percentile(95, @lat), $lat[-1];
+}
+
+print "\nvessels by passengers booked:\n";
+my @v = sort { $vessel_pax{$b} <=> $vessel_pax{$a} || $a cmp $b } keys %vessel_pax;
+printf "  %-14s %5d\n", $_, $vessel_pax{$_} for @v[0 .. ($opt{t} - 1 < $#v ? $opt{t} - 1 : $#v)];
+
+my @noisy = sort { $refs{$b} <=> $refs{$a} || $a cmp $b } keys %refs;
+print "\nchattiest booking refs:\n";
+for my $r (@noisy[0 .. ($opt{t} - 1 < $#noisy ? $opt{t} - 1 : $#noisy)]) {
+    printf "  %-8s %3d lines%s\n", $r, $refs{$r},
+        exists $retries{$r} ? "  (max retry $retries{$r})" : '';
+}
+
+exit($rejects > $total / 2 ? 2 : 0);   # more than half garbage = tell the caller loudly

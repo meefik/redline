@@ -1,0 +1,44 @@
+To: All staff
+From: Delphine Achterberg, Chief Product Officer
+Date: Tuesday, 9 September
+Subject: Why we are shipping Lantern on the 23rd, and what that asks of each of us
+
+Colleagues,
+
+Two weeks from today we release Lantern, the first product that Fenwick & Marsh has built from nothing in six years. I want to explain in plain terms why we are doing it on that date, what we believe will happen afterwards, and what I am asking each team to do between now and then. Please read this all the way through, even the dull parts; the dull parts are where launches fail.
+
+Let me start with the reason, because I have heard three different versions of it in the corridors this month and only one is true. We are not shipping on the 23rd because a competitor is about to announce something, although one probably is. We are not shipping on the 23rd because the board asked for it, although the board will be pleased. We are shipping on the 23rd because that is the day the autumn procurement cycle opens at the mid-sized accounting firms that make up most of our customers, and for the following five weeks they will choose the tools they use for the whole of next year. A product that is ready on the 24th is, for practical purposes, a product that is ready next September.
+
+Lantern is, in one sentence, a tool that reads a firm's incoming client documents, works out what each one is, and files it in the right place with the right label without anyone typing. Our research this spring showed that a bookkeeper at a firm of forty people spends roughly six hours a week renaming scans and dragging them into folders. Multiply that by every firm we serve and you reach a number that I will not repeat here because it sounds invented, but it is real, and it is the reason the first twelve pilot customers told us they would pay for this before they had seen a screen.
+
+Now, what do we actually believe will happen? I would like us to hold three beliefs loosely and one firmly.
+
+The first belief, held loosely, is that about thirty percent of the firms we invite will start a trial in the first month. The pilot data supports it but pilots flatter. The second is that of those, roughly two in three will still be using Lantern at the end of the trial. The third is that support volume will run at about twice our normal rate for the first three weeks, mostly questions about how to correct a mislabelled document. If any of these turns out wrong by a factor of two, nothing breaks; we simply adjust staffing. I would rather you knew the numbers we are guessing than believed we are certain.
+
+The belief I would ask you to hold firmly is this: the accuracy of the labelling is the product. A customer who sees ten documents filed correctly forgives the eleventh. A customer who sees the first three filed wrongly leaves, and tells the firm down the road. This is why Hakon's team has spent the last month doing something that looks unexciting, which is reading hundreds of real, anonymised documents and arguing about whether an invoice for a lease deposit is a property document or a financial one. Those arguments are the launch. Everything else is packaging.
+
+With that in mind, here is what I need from each group.
+
+Engineering: the release candidate is frozen at the end of this Friday. After that, only fixes for problems that lose or misfile customer data may go in. I know that is tight. A fix for a button that is slightly the wrong shade of grey will wait until the first point release, and I will personally apologise to anyone who feels strongly about the grey. Please keep the on-call rota for launch week free of holiday swaps, and let Naoki know by Thursday if you cannot cover your slot.
+
+Design and documentation: the help centre must contain an article for each of the twenty most common correction tasks before the 23rd. Marguerite has the list. If you write an article, put the question in the title, the way a customer would type it, not the way we would name the feature. Nobody searches for document classification reconciliation. They search for how do I move this to the right folder.
+
+Sales and customer success: you will be asked, repeatedly, whether Lantern works with the competing tools that firms already own. The honest answer is that it works with two of the five most popular and not yet with the other three, and that we will announce the next integration in November. Please do not promise a date that Engineering has not given you. A missed promise costs us more than an honest not yet.
+
+Support: we are adding four temporary colleagues for launch weeks, drawn from the teams that trained during the pilot. Please welcome them, give them the good chairs, and share the long-form answers you have built up, not just the short ones. The long answers are where our customers learn what the product is for.
+
+Finance and legal: the revised data processing terms went to our twelve pilot customers on Monday and eleven have signed. The twelfth is waiting on its own counsel. Please do not chase them; Prakash is handling it.
+
+Marketing: the launch announcement goes out at nine in the morning on the 23rd, UK time, and not a minute earlier. Several of you have asked whether we can leak it to a trade journalist the day before. We cannot, because a story that appears before customers can try the product creates demand we are unable to serve. If the trial page is not live, the story is a promise, and we have just agreed we do not make those.
+
+Let me be candid about the risks, because a memo that listed only good news would not be worth the paper. The first risk is that our hosting provider has had two brief outages this quarter, and a third during launch week would be ugly. We have arranged for a second region to take traffic automatically, but we have tested the failover only twice. The second risk is that the labelling model performs noticeably worse on handwritten documents, which about one in twelve of our customers' files turns out to be. We have told the pilot firms this and they were relaxed about it; others may not be. The third risk is us. Teams that have worked hard for a long time are prone to a particular kind of tiredness in the last fortnight, where small decisions start to feel enormous and everyone wants the argument to end. If you notice it in yourself, say so. We would all rather lose a day than lose a colleague.
+
+On that last point, a practical measure. Between the 22nd and the 26th, nobody is expected to answer messages after seven in the evening unless they are on call. Those who are on call will take a day in lieu in October, and I will personally approve the requests. I mean this. Please do not make me chase it.
+
+A word on how we will measure success, so that we all recognise it when it arrives or does not. We will look at three figures every morning for the first month: trials started, documents filed that a human later moved, and tickets opened per trial. The second is the one I care about most. If fewer than fifteen percent of automatically filed documents are later corrected, we have built something good. If more than twenty-five percent, we will pause the invitations and fix the model before inviting anyone else, regardless of what the sales forecast says. I have agreed this with Dariusz and with the board in advance so that nobody has to argue it in the heat of the moment.
+
+Finally, thank you. This product exists because a small group of people agreed, last winter, to stop adding to the list and begin finishing it. That is harder than it sounds and rarer than it should be. Whatever happens on the 23rd, you did the difficult part already.
+
+If something in this memo is unclear, or you think I have got it wrong, my door is open on the fourth floor from two until four every afternoon this week, and the kettle is, for once, working.
+
+Delphine

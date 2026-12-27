@@ -1,0 +1,318 @@
+package org.lanternfish.sync
+
+import java.util.UUID
+
+/*
+ * A small offline-first sync engine.
+ *
+ * Model: every record carries a hybrid logical clock (HLC) stamp. Local edits
+ * are written to the local store immediately and appended to an outbox. When
+ * the network is available the engine pushes the outbox, then pulls remote
+ * changes since the last cursor. Conflicts are resolved per field, last
+ * writer wins by HLC, with the node id breaking exact ties so that every
+ * replica converges on the same answer.
+ *
+ * The engine is deliberately single-threaded: callers invoke it from one
+ * coroutine or one executor. Transport and storage are interfaces so the
+ * logic can be exercised with the fakes at the bottom of this file.
+ */
+
+/** Hybrid logical clock stamp. Ordered by wall time, then counter, then node. */
+data class Stamp(val wallMs: Long, val counter: Int, val node: String) : Comparable<Stamp> {
+    override fun compareTo(other: Stamp): Int {
+        if (wallMs != other.wallMs) return wallMs.compareTo(other.wallMs)
+        if (counter != other.counter) return counter.compareTo(other.counter)
+        return node.compareTo(other.node)
+    }
+
+    // Fixed-width so that encoded stamps also sort correctly as plain strings.
+    fun encode(): String = "%013d-%05d-%s".format(wallMs, counter, node)
+
+    companion object {
+        val ZERO = Stamp(0L, 0, "")
+
+        fun decode(s: String): Stamp {
+            val parts = s.split("-", limit = 3)
+            require(parts.size == 3) { "bad stamp: $s" }
+            return Stamp(parts[0].toLong(), parts[1].toInt(), parts[2])
+        }
+    }
+}
+
+/** Issues monotonically increasing stamps even if the device clock jumps back. */
+class HybridClock(private val node: String, private val now: () -> Long = System::currentTimeMillis) {
+    private var lastWall = 0L
+    private var lastCounter = 0
+
+    fun tick(): Stamp {
+        val wall = now()
+        if (wall > lastWall) {
+            lastWall = wall
+            lastCounter = 0
+        } else {
+            lastCounter++
+        }
+        return Stamp(lastWall, lastCounter, node)
+    }
+
+    /** Fold in a remote stamp so our next local stamp is strictly greater. */
+    fun observe(remote: Stamp) {
+        if (remote.wallMs > lastWall) {
+            lastWall = remote.wallMs
+            lastCounter = remote.counter
+        } else if (remote.wallMs == lastWall && remote.counter > lastCounter) {
+            lastCounter = remote.counter
+        }
+    }
+}
+
+/** One field's value plus the stamp of the write that produced it. A null value is a tombstone. */
+data class Cell(val value: String?, val stamp: Stamp)
+
+/** A record is a bag of independently resolved fields. */
+data class Record(val id: String, val cells: Map<String, Cell>) {
+    val isDeleted: Boolean
+        get() = cells["_deleted"]?.value == "true"
+
+    fun merge(incoming: Record): Record {
+        require(incoming.id == id) { "id mismatch: $id vs ${incoming.id}" }
+        val out = HashMap<String, Cell>(cells)
+        for ((field, theirs) in incoming.cells) {
+            val mine = out[field]
+            if (mine == null || theirs.stamp > mine.stamp) out[field] = theirs
+        }
+        return Record(id, out)
+    }
+}
+
+/** One pending local change, destined for the server. */
+data class Mutation(
+    val opId: String,
+    val recordId: String,
+    val field: String,
+    val value: String?,
+    val stamp: Stamp,
+    val attempts: Int = 0
+)
+
+interface LocalStore {
+    fun get(id: String): Record?
+    fun put(record: Record)
+    fun all(): List<Record>
+    fun outbox(): List<Mutation>
+    fun enqueue(m: Mutation)
+    fun dequeue(opIds: Set<String>)
+    fun replaceOutbox(items: List<Mutation>)
+    var cursor: String?
+}
+
+data class PushResult(val accepted: Set<String>, val rejected: Map<String, String>)
+data class PullResult(val records: List<Record>, val nextCursor: String, val hasMore: Boolean)
+
+sealed class TransportError(message: String) : Exception(message) {
+    class Offline : TransportError("offline")
+    class Unauthorized : TransportError("unauthorized")
+    class Server(val code: Int) : TransportError("server error $code")
+}
+
+interface Transport {
+    fun push(batch: List<Mutation>): PushResult
+    fun pull(cursor: String?, limit: Int): PullResult
+}
+
+enum class SyncOutcome { SYNCED, OFFLINE, AUTH_REQUIRED, RETRY_LATER }
+
+data class SyncReport(
+    val outcome: SyncOutcome,
+    val pushed: Int,
+    val dropped: Int,
+    val pulled: Int
+)
+
+class SyncEngine(
+    private val store: LocalStore,
+    private val transport: Transport,
+    private val clock: HybridClock,
+    private val pushBatchSize: Int = 50,
+    private val pullPageSize: Int = 200,
+    // A mutation the server keeps rejecting would block the queue forever,
+    // so after this many attempts it is parked rather than retried.
+    private val maxAttempts: Int = 5
+) {
+    private val parked = mutableListOf<Mutation>()
+
+    /** Edits one field of one record locally. Never touches the network. */
+    fun write(recordId: String, field: String, value: String?) {
+        val stamp = clock.tick()
+        val existing = store.get(recordId) ?: Record(recordId, emptyMap())
+        val updated = existing.merge(Record(recordId, mapOf(field to Cell(value, stamp))))
+        store.put(updated)
+        store.enqueue(Mutation(UUID.randomUUID().toString(), recordId, field, value, stamp))
+    }
+
+    /** Soft-deletes. The tombstone has to travel to other devices, so we never remove the row. */
+    fun delete(recordId: String) = write(recordId, "_deleted", "true")
+
+    fun read(recordId: String): Map<String, String?>? {
+        val r = store.get(recordId) ?: return null
+        if (r.isDeleted) return null
+        return r.cells.filterKeys { !it.startsWith("_") }.mapValues { it.value.value }
+    }
+
+    fun list(): List<Map<String, String?>> =
+        store.all().filter { !it.isDeleted }.map { r ->
+            r.cells.filterKeys { !it.startsWith("_") }.mapValues { e -> e.value.value } + ("id" to r.id)
+        }
+
+    fun parkedMutations(): List<Mutation> = parked.toList()
+
+    /** One full cycle: push everything pending, then pull until the server runs dry. */
+    fun sync(): SyncReport {
+        var pushed = 0
+        var dropped = 0
+        var pulled = 0
+        try {
+            val (p, d) = pushAll()
+            pushed = p
+            dropped = d
+            pulled = pullAll()
+        } catch (e: TransportError.Offline) {
+            return SyncReport(SyncOutcome.OFFLINE, pushed, dropped, pulled)
+        } catch (e: TransportError.Unauthorized) {
+            return SyncReport(SyncOutcome.AUTH_REQUIRED, pushed, dropped, pulled)
+        } catch (e: TransportError.Server) {
+            return SyncReport(SyncOutcome.RETRY_LATER, pushed, dropped, pulled)
+        }
+        return SyncReport(SyncOutcome.SYNCED, pushed, dropped, pulled)
+    }
+
+    private fun pushAll(): Pair<Int, Int> {
+        var pushed = 0
+        var dropped = 0
+        while (true) {
+            val pending = store.outbox()
+            if (pending.isEmpty()) break
+            val batch = pending.take(pushBatchSize)
+            val result = transport.push(batch)
+
+            store.dequeue(result.accepted)
+            pushed += result.accepted.size
+
+            // Rejected mutations stay queued with a bumped attempt count, or get parked.
+            val rejectedOps = batch.filter { it.opId in result.rejected }
+            if (rejectedOps.isNotEmpty()) {
+                val rest = store.outbox().filter { it.opId !in result.rejected }
+                val retry = mutableListOf<Mutation>()
+                for (m in rejectedOps) {
+                    val next = m.copy(attempts = m.attempts + 1)
+                    if (next.attempts >= maxAttempts) {
+                        parked += next
+                        dropped++
+                    } else {
+                        retry += next
+                    }
+                }
+                store.replaceOutbox(rest + retry)
+                // Without this, a persistently rejected head would be re-sent forever in one cycle.
+                if (retry.isNotEmpty()) break
+            }
+            if (result.accepted.isEmpty() && rejectedOps.isEmpty()) break
+        }
+        return Pair(pushed, dropped)
+    }
+
+    private fun pullAll(): Int {
+        var total = 0
+        var guard = 0
+        do {
+            val page = transport.pull(store.cursor, pullPageSize)
+            for (remote in page.records) {
+                for (cell in remote.cells.values) clock.observe(cell.stamp)
+                val local = store.get(remote.id)
+                store.put(if (local == null) remote else local.merge(remote))
+            }
+            // Advance the cursor only after the page is stored, so a crash replays it.
+            store.cursor = page.nextCursor
+            total += page.records.size
+            guard++
+        } while (page.hasMore && guard < 1000)
+        return total
+    }
+}
+
+// ---------------------------------------------------------------------------
+// In-memory fakes, used by the self-check in main().
+// ---------------------------------------------------------------------------
+
+class MemoryStore : LocalStore {
+    private val rows = LinkedHashMap<String, Record>()
+    private var queue = mutableListOf<Mutation>()
+    override var cursor: String? = null
+
+    override fun get(id: String) = rows[id]
+    override fun put(record: Record) { rows[record.id] = record }
+    override fun all() = rows.values.toList()
+    override fun outbox() = queue.toList()
+    override fun enqueue(m: Mutation) { queue.add(m) }
+    override fun dequeue(opIds: Set<String>) { queue = queue.filter { it.opId !in opIds }.toMutableList() }
+    override fun replaceOutbox(items: List<Mutation>) { queue = items.toMutableList() }
+}
+
+/** A toy server: keeps one merged copy of every record and a monotonically growing change log. */
+class FakeServer {
+    val records = LinkedHashMap<String, Record>()
+    private val log = mutableListOf<String>()
+    var online = true
+
+    fun transportFor(): Transport = object : Transport {
+        override fun push(batch: List<Mutation>): PushResult {
+            if (!online) throw TransportError.Offline()
+            val ok = mutableSetOf<String>()
+            for (m in batch) {
+                val incoming = Record(m.recordId, mapOf(m.field to Cell(m.value, m.stamp)))
+                records[m.recordId] = records[m.recordId]?.merge(incoming) ?: incoming
+                log.add(m.recordId)
+                ok.add(m.opId)
+            }
+            return PushResult(ok, emptyMap())
+        }
+
+        override fun pull(cursor: String?, limit: Int): PullResult {
+            if (!online) throw TransportError.Offline()
+            val from = cursor?.toInt() ?: 0
+            val slice = log.drop(from).take(limit)
+            val ids = slice.distinct()
+            return PullResult(ids.mapNotNull { records[it] }, (from + slice.size).toString(), from + slice.size < log.size)
+        }
+    }
+}
+
+fun main() {
+    val server = FakeServer()
+    var tA = 1_000L
+    var tB = 1_000L
+    val a = SyncEngine(MemoryStore(), server.transportFor(), HybridClock("phone-a") { tA++ })
+    val b = SyncEngine(MemoryStore(), server.transportFor(), HybridClock("tablet-b") { tB++ })
+
+    // Both devices edit the same record while offline.
+    server.online = false
+    a.write("note-1", "title", "Buy oat drink")
+    b.write("note-1", "title", "Buy oat drink (the blue one)")
+    b.write("note-1", "done", "false")
+    check(a.sync().outcome == SyncOutcome.OFFLINE)
+
+    server.online = true
+    println("A: " + a.sync())
+    println("B: " + b.sync())
+    println("A again: " + a.sync())
+
+    // Field-level merge: B wrote later, so its title wins; both converge.
+    check(a.read("note-1") == b.read("note-1")) { "replicas diverged" }
+    println("converged: " + a.read("note-1"))
+
+    a.delete("note-1")
+    a.sync(); b.sync()
+    check(b.read("note-1") == null) { "tombstone did not propagate" }
+
+    println("all checks passed")
+}

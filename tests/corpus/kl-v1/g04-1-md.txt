@@ -1,0 +1,204 @@
+# Linear Algebra, Week 7: Eigenvalues, Powers and Exponentials
+
+*Lecture notes for the second-year course, typed up after the Thursday session. Corrections to the worked examples are welcome; the numerical answers were all checked twice by hand and once with the short script at the end.*
+
+## 0. Where we are
+
+Weeks 1 to 6 built the machinery of vector spaces, linear maps and determinants. This week asks a narrower question: for a square matrix $A$, are there directions the map does not turn? If $A\mathbf v = \lambda \mathbf v$ with $\mathbf v \neq \mathbf 0$, then $\mathbf v$ is an *eigenvector* and $\lambda$ the *eigenvalue*. Everything below is about finding those, using them to compute $A^n$ and $e^{tA}$, and noticing when the method fails.
+
+Prerequisites, quickly:
+
+- the determinant is multiplicative, $\det(AB) = \det A \det B$, and $\det A \neq 0$ iff $A$ is invertible (notes of week 5, [section 3](#))
+- the *trace* $\operatorname{tr} A = \sum_i a_{ii}$ satisfies $\operatorname{tr}(AB) = \operatorname{tr}(BA)$
+- a set of eigenvectors belonging to *distinct* eigenvalues is linearly independent (proved below, Lemma 1)
+
+## 1. The characteristic polynomial
+
+$\lambda$ is an eigenvalue of $A$ iff $(A - \lambda I)\mathbf v = \mathbf 0$ has a nonzero solution, iff $A - \lambda I$ is singular, iff
+
+$$
+p_A(\lambda) = \det(\lambda I - A) = 0 .
+$$
+
+For $2\times 2$ matrices there is a closed form worth memorising:
+
+$$
+p_A(\lambda) = \lambda^2 - (\operatorname{tr} A)\,\lambda + \det A .
+$$
+
+For $3 \times 3$ matrices the middle coefficient is the sum of the three principal $2\times 2$ minors, $p_A(\lambda) = \lambda^3 - (\operatorname{tr}A)\lambda^2 + c_2 \lambda - \det A$.
+
+### 1.1 Lemma 1 (distinct eigenvalues give independent eigenvectors)
+
+*Claim.* If $A\mathbf v_i = \lambda_i \mathbf v_i$ for $i = 1,\dots,k$, the $\lambda_i$ are pairwise distinct and each $\mathbf v_i \ne \mathbf 0$, then $\mathbf v_1, \dots, \mathbf v_k$ are linearly independent.
+
+*Proof.* Induct on $k$. The case $k=1$ is the definition of an eigenvector. Suppose it holds for $k-1$ and that $\sum_{i=1}^k c_i \mathbf v_i = \mathbf 0$. Apply $A$ to get $\sum c_i \lambda_i \mathbf v_i = \mathbf 0$, and subtract $\lambda_k$ times the original relation:
+
+$$
+\sum_{i=1}^{k-1} c_i(\lambda_i - \lambda_k)\mathbf v_i = \mathbf 0 .
+$$
+
+By the inductive hypothesis each $c_i(\lambda_i - \lambda_k) = 0$, and since $\lambda_i \neq \lambda_k$ we get $c_i = 0$ for $i<k$. The original relation then reads $c_k \mathbf v_k = \mathbf 0$, so $c_k = 0$. $\blacksquare$
+
+## 2. Worked example A: a $2\times 2$ matrix with real distinct eigenvalues
+
+Let
+
+$$
+A = \begin{pmatrix} 4 & 1 \\ 2 & 3 \end{pmatrix}.
+$$
+
+Trace $7$, determinant $4\cdot 3 - 1\cdot 2 = 10$, so $p_A(\lambda) = \lambda^2 - 7\lambda + 10 = (\lambda - 5)(\lambda - 2)$.
+
+**Eigenvector for $\lambda = 5$.**
+
+$$
+A - 5I = \begin{pmatrix} -1 & 1 \\ 2 & -2 \end{pmatrix}, \qquad \mathbf v_1 = \begin{pmatrix} 1 \\ 1 \end{pmatrix}.
+$$
+
+**Eigenvector for $\lambda = 2$.**
+
+$$
+A - 2I = \begin{pmatrix} 2 & 1 \\ 2 & 1 \end{pmatrix}, \qquad \mathbf v_2 = \begin{pmatrix} 1 \\ -2 \end{pmatrix}.
+$$
+
+Put $P = [\mathbf v_1 \; \mathbf v_2]$ and $D = \operatorname{diag}(5, 2)$. Then $\det P = (1)(-2) - (1)(1) = -3$ and
+
+$$
+P^{-1} = \frac{1}{3}\begin{pmatrix} 2 & 1 \\ 1 & -1 \end{pmatrix}, \qquad A = PDP^{-1}.
+$$
+
+**Powers.** $A^n = P D^n P^{-1}$. Multiply out $P D^n = \begin{pmatrix} 5^n & 2^n \\ 5^n & -2\cdot 2^n \end{pmatrix}$ and then by $P^{-1}$:
+
+$$
+A^n = \frac13 \begin{pmatrix} 2\cdot 5^n + 2^n & 5^n - 2^n \\ 2\cdot 5^n - 2^{n+1} & 5^n + 2^{n+1} \end{pmatrix}.
+$$
+
+Sanity checks: at $n=0$ the entries are $\tfrac13(3, 0; 0, 3) = I$; at $n=1$ they are $\tfrac13(12, 3; 6, 9) = A$; at $n = 2$ they are $\tfrac13(54, 21; 42, 33) = (18, 7; 14, 11)$, which equals $A^2$ computed directly.
+
+**Cayley–Hamilton check.** The theorem says $p_A(A) = 0$, i.e. $A^2 = 7A - 10 I$. Directly, $7A - 10I = \begin{pmatrix} 18 & 7 \\ 14 & 11 \end{pmatrix}$. It agrees with $A^2$ above.
+
+## 3. Worked example B: a defective matrix
+
+Eigenvalues can repeat, and then diagonalisation may fail. Take
+
+$$
+J = \begin{pmatrix} 3 & 1 \\ 0 & 3 \end{pmatrix}.
+$$
+
+$p_J(\lambda) = (\lambda - 3)^2$, so $\lambda = 3$ has *algebraic multiplicity* $2$. But $J - 3I = \begin{pmatrix} 0 & 1 \\ 0 & 0 \end{pmatrix}$ has rank $1$, so its null space is one-dimensional, spanned by $\mathbf e_1$: the *geometric multiplicity* is $1$. There are not enough eigenvectors to form a basis, so $J$ is not diagonalisable.
+
+Write $J = 3I + N$ with $N = \begin{pmatrix} 0&1\\0&0\end{pmatrix}$, $N^2 = 0$. Because $3I$ commutes with $N$, the binomial theorem terminates:
+
+$$
+J^n = (3I+N)^n = 3^n I + n 3^{n-1} N = \begin{pmatrix} 3^n & n3^{n-1} \\ 0 & 3^n \end{pmatrix}.
+$$
+
+For the exponential, the same split gives
+
+$$
+e^{tJ} = e^{3t}e^{tN} = e^{3t}(I + tN) = e^{3t}\begin{pmatrix} 1 & t \\ 0 & 1 \end{pmatrix}.
+$$
+
+The factor $t$ in the corner is the signature of a defective matrix: solutions of $\dot{\mathbf x} = J\mathbf x$ grow like $te^{3t}$, not just $e^{3t}$.
+
+## 4. Worked example C: a symmetric $3\times 3$ matrix
+
+Let
+
+$$
+S = \begin{pmatrix} 2 & -1 & 0 \\ -1 & 2 & -1 \\ 0 & -1 & 2 \end{pmatrix}.
+$$
+
+This is the matrix of the discrete second difference with fixed ends. Its trace is $6$; expanding along the first row, $\det S = 2(4 - 1) + 1\cdot(-2 - 0) = 4$. The sum of principal minors is $(4-1) + (4 - 0) + (4 - 1) = 10$, so
+
+$$
+p_S(\lambda) = \lambda^3 - 6\lambda^2 + 10\lambda - 4 = (\lambda - 2)(\lambda^2 - 4\lambda + 2),
+$$
+
+with roots $\lambda = 2$ and $\lambda = 2 \pm \sqrt 2$.
+
+| eigenvalue | eigenvector (unnormalised) | $\lVert\mathbf v\rVert^2$ | check $S\mathbf v$ |
+|:--|:--|:-:|:--|
+| $2 - \sqrt2$ | $(1, \sqrt2, 1)$ | 4 | $(2-\sqrt2,\; 2\sqrt2 - 2,\; 2 - \sqrt2)$ |
+| $2$ | $(1, 0, -1)$ | 2 | $(2, 0, -2)$ |
+| $2 + \sqrt2$ | $(1, -\sqrt2, 1)$ | 4 | $(2+\sqrt2,\; -2-2\sqrt2,\; 2+\sqrt2)$ |
+
+The three vectors are mutually orthogonal: $(1,\sqrt2,1)\cdot(1,0,-1) = 0$, $(1,0,-1)\cdot(1,-\sqrt2,1) = 0$, and $(1,\sqrt2,1)\cdot(1,-\sqrt2,1) = 1 - 2 + 1 = 0$. This is not luck; it is the spectral theorem (Section 5). Dividing by the norms gives the orthogonal matrix
+
+$$
+Q = \begin{pmatrix} \tfrac12 & \tfrac{1}{\sqrt2} & \tfrac12 \\[2pt] \tfrac{\sqrt2}{2} & 0 & -\tfrac{\sqrt2}{2} \\[2pt] \tfrac12 & -\tfrac{1}{\sqrt2} & \tfrac12 \end{pmatrix},
+$$
+
+whose columns are the normalised eigenvectors of the table, in the order $2-\sqrt2,\ 2,\ 2+\sqrt2$. Then $Q^TQ = I$ and $S = Q\,\mathrm{diag}(2-\sqrt2,\,2,\,2+\sqrt2)\,Q^T$.
+
+> **Margin note from the lecture.** On the board I first wrote the rows of $Q$ where the columns belong, which gives $Q^T$ instead. A student caught it. Both matrices are orthogonal, so the slip is harmless for diagonalising but changes which side the transpose goes on.
+
+## 5. The spectral theorem for real symmetric matrices
+
+**Theorem.** If $A = A^T$ is real, then all eigenvalues are real, eigenvectors for different eigenvalues are orthogonal, and there is an orthonormal basis of eigenvectors.
+
+Two fragments of proof are worth having in your head.
+
+1. *Reality of eigenvalues.* If $A\mathbf v = \lambda\mathbf v$ with $\mathbf v \in \mathbb C^n$, then $\bar{\mathbf v}^T A \mathbf v = \lambda\, \bar{\mathbf v}^T\mathbf v$. Taking the conjugate transpose of the left side gives $\bar{\mathbf v}^T A^T \mathbf v$ for real $A$, which is the same quantity, so the left side is real, and $\bar{\mathbf v}^T\mathbf v = \lVert \mathbf v\rVert^2 > 0$; hence $\lambda \in \mathbb R$.
+2. *Orthogonality.* If $A\mathbf u = \alpha \mathbf u$ and $A \mathbf w = \beta\mathbf w$, then $\alpha\, \mathbf u\cdot\mathbf w = (A\mathbf u)\cdot \mathbf w = \mathbf u \cdot (A\mathbf w) = \beta\,\mathbf u\cdot\mathbf w$, so $(\alpha - \beta)\mathbf u \cdot \mathbf w = 0$.
+
+## 6. Matrix functions
+
+If $A = PDP^{-1}$ with $D = \operatorname{diag}(\lambda_1, \dots, \lambda_n)$, then for any power series $f$ with sufficient radius of convergence,
+
+$$
+f(A) = P\, \operatorname{diag}(f(\lambda_1), \dots, f(\lambda_n))\, P^{-1}.
+$$
+
+For Example A with $f(x) = e^{tx}$:
+
+$$
+e^{tA} = \frac13\begin{pmatrix} 2e^{5t} + e^{2t} & e^{5t} - e^{2t} \\ 2e^{5t} - 2e^{2t} & e^{5t} + 2e^{2t} \end{pmatrix}.
+$$
+
+At $t=0$ this is $I$, and its derivative at $t=0$ is $\tfrac13(12, 3; 6, 9) = A$, as it should be. The solution of $\dot{\mathbf x} = A\mathbf x$, $\mathbf x(0) = (1, 0)^T$, is the first column: $x_1(t) = \tfrac13(2e^{5t} + e^{2t})$, $x_2(t) = \tfrac23(e^{5t} - e^{2t})$.
+
+For Example C, the quadratic form $\mathbf x^T S\mathbf x = 2x_1^2 + 2x_2^2 + 2x_3^2 - 2x_1x_2 - 2x_2x_3$ has minimum value $2-\sqrt2 \approx 0.5858$ on the unit sphere, attained at $\pm\tfrac12(1,\sqrt2,1)$. Rewriting: $\mathbf x^TS\mathbf x = x_1^2 + (x_1 - x_2)^2 + (x_2-x_3)^2 + x_3^2$, so it is positive definite, consistent with all three eigenvalues being positive.
+
+## 7. Summary table of the examples
+
+| Matrix | $\operatorname{tr}$ | $\det$ | Eigenvalues | Diagonalisable? | Closed form for powers |
+|:--|:-:|:-:|:--|:-:|:--|
+| $A = \begin{pmatrix}4&1\\2&3\end{pmatrix}$ | 7 | 10 | $5,\ 2$ | yes | $\tfrac13(2\cdot5^n+2^n,\dots)$ |
+| $J = \begin{pmatrix}3&1\\0&3\end{pmatrix}$ | 6 | 9 | $3,\ 3$ | no | $3^nI + n3^{n-1}N$ |
+| $S$ (tridiagonal) | 6 | 4 | $2-\sqrt2,\ 2,\ 2+\sqrt2$ | yes, orthogonally | via $Q\Lambda^nQ^T$ |
+
+Two quick consistency checks that catch most arithmetic slips: the eigenvalues must add to the trace (for $S$, $(2-\sqrt2) + 2 + (2+\sqrt2) = 6$) and multiply to the determinant ($2\cdot(4-2) = 4$).
+
+## 8. Exercises for next week
+
+1. For $B = \begin{pmatrix} 1 & 2 \\ 2 & 1\end{pmatrix}$, find eigenvalues and eigenvectors, then give $B^{10}$ in closed form. (Answer shape: entries $\tfrac12(3^{10} \pm (-1)^{10})$.)
+2. Show that if $A$ is invertible with eigenvalue $\lambda$ then $\lambda \ne 0$ and $\lambda^{-1}$ is an eigenvalue of $A^{-1}$.
+3. Find a $2\times 2$ real matrix with no real eigenvalues, and compute its characteristic polynomial. (Hint: rotations.)
+4. Using Cayley–Hamilton for $A$ in Example A, express $A^{-1}$ as a combination of $A$ and $I$. You should get $A^{-1} = \tfrac1{10}(7I - A)$; verify by multiplication.
+
+## 9. A short verification script
+
+For those who want to check the numbers, the following uses `numpy`; the output on my machine agreed with the hand calculations to about $10^{-15}$.
+
+```python
+import numpy as np
+
+A = np.array([[4.0, 1.0], [2.0, 3.0]])
+w, V = np.linalg.eig(A)
+print(sorted(w))                         # [2.0, 5.0]
+n = 7
+lhs = np.linalg.matrix_power(A, n)
+rhs = (1/3) * np.array([
+    [2*5**n + 2**n, 5**n - 2**n],
+    [2*5**n - 2**(n+1), 5**n + 2**(n+1)],
+])
+print(np.max(np.abs(lhs - rhs)))         # 0.0 up to rounding
+
+S = np.array([[2, -1, 0], [-1, 2, -1], [0, -1, 2]], dtype=float)
+lam, Q = np.linalg.eigh(S)
+print(lam, 2 - 2**0.5, 2 + 2**0.5)       # ascending: 0.586, 2.0, 3.414
+```
+
+Further reading is in the [course page](https://example.org/la/week7) and, for the proof of the spectral theorem in full, in the supplementary file `spectral.pdf`.

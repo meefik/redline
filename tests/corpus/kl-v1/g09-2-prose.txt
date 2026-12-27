@@ -1,0 +1,264 @@
+Session transcript: ~/work/harbourline-billing, terminal agent, started 2026-04-02 09:41:07 +00:00
+
+User: we're moving customer addresses out of the legacy `accounts` table into the new `party_address` model before Thursday's cutover. staging copy of prod is on pg-stg-3. dry-run the migration and tell me what breaks. don't run anything that writes outside the transaction
+
+Assistant: Understood: read-only exploration plus a dry run wrapped in a transaction that I roll back. First I'll check the connection and the shape of both sides.
+
+$ psql "host=pg-stg-3.harbourline.internal dbname=billing_stg user=migrator" -c "select version(), current_setting('transaction_read_only') as ro;"
+                                                version                                                | ro
+-------------------------------------------------------------------------------------------------------+-----
+ PostgreSQL 15.6 (Debian 15.6-1.pgdg120+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14) | off
+(1 row)
+
+$ psql ... -c "\d accounts" | head -n 28
+                                       Table "public.accounts"
+     Column      |           Type           | Collation | Nullable |               Default
+-----------------+--------------------------+-----------+----------+-------------------------------------
+ id              | bigint                   |           | not null | nextval('accounts_id_seq'::regclass)
+ legal_name      | text                     |           | not null |
+ addr_line1      | character varying(80)    |           |          |
+ addr_line2      | character varying(80)    |           |          |
+ addr_city       | character varying(40)    |           |          |
+ addr_region     | character varying(12)    |           |          |
+ addr_postcode   | character varying(10)    |           |          |
+ addr_country    | character(2)             |           |          |
+ ship_same       | boolean                  |           | not null | true
+ ship_line1      | character varying(80)    |           |          |
+ ship_postcode   | character varying(10)    |           |          |
+ created_at      | timestamp with time zone |           | not null | now()
+ deleted_at      | timestamp with time zone |           |          |
+
+Assistant: Now the target. I'll read the migration file that was reviewed, not guess.
+
+{"tool": "read_file", "args": {"path": "db/migrations/0147_party_address_backfill.sql"}}
+
+{"tool_result": {"path": "db/migrations/0147_party_address_backfill.sql", "content": "BEGIN;\n\nINSERT INTO party_address (party_id, kind, line1, line2, city, region, postcode, country_code, valid_from)\nSELECT a.id, 'billing', a.addr_line1, a.addr_line2, a.addr_city, a.addr_region, a.addr_postcode, a.addr_country, a.created_at\nFROM accounts a\nWHERE a.deleted_at IS NULL;\n\nINSERT INTO party_address (party_id, kind, line1, line2, city, region, postcode, country_code, valid_from)\nSELECT a.id, 'shipping', a.ship_line1, NULL, a.addr_city, a.addr_region, a.ship_postcode, a.addr_country, a.created_at\nFROM accounts a\nWHERE a.deleted_at IS NULL AND NOT a.ship_same;\n\nCOMMIT;\n"}}
+
+Assistant: Two notes before I run it. The file commits at the end, so I will not execute it as written; I will paste its statements into my own transaction ending with ROLLBACK. Second, the second insert copies addr_city and addr_region for shipping, but the old table has no ship_city, so shipping rows inherit billing's city. That may be intentional. I'll look at the target constraints first.
+
+$ psql ... -c "\d party_address"
+                              Table "public.party_address"
+    Column    |           Type           | Nullable |  Default
+--------------+--------------------------+----------+-----------
+ id           | bigint                   | not null | generated always as identity
+ party_id     | bigint                   | not null |
+ kind         | party_address_kind       | not null |
+ line1        | text                     | not null |
+ line2        | text                     |          |
+ city         | text                     | not null |
+ region       | text                     |          |
+ postcode     | text                     | not null |
+ country_code | character(2)             | not null |
+ valid_from   | timestamptz              | not null |
+ valid_to     | timestamptz              |          |
+Indexes:
+    "party_address_pkey" PRIMARY KEY, btree (id)
+    "party_address_party_kind_open_uq" UNIQUE, btree (party_id, kind) WHERE valid_to IS NULL
+Check constraints:
+    "party_address_country_ck" CHECK (country_code ~ '^[A-Z]{2}$')
+    "party_address_postcode_ck" CHECK (length(btrim(postcode)) > 0)
+Foreign-key constraints:
+    "party_address_party_id_fkey" FOREIGN KEY (party_id) REFERENCES party(id)
+
+Assistant: Three things will bite: NOT NULL on line1, city and postcode where accounts allows NULL; a country check demanding uppercase; and a foreign key to `party`, which is a different table than `accounts`. Let me count how many source rows violate each rule before running the insert, since a single failure aborts the whole statement and tells me only about the first.
+
+$ psql ... <<'SQL'
+select
+  count(*)                                                      as live_rows,
+  count(*) filter (where addr_line1 is null)                    as null_line1,
+  count(*) filter (where addr_city is null)                     as null_city,
+  count(*) filter (where addr_postcode is null)                 as null_pc,
+  count(*) filter (where btrim(coalesce(addr_postcode,'x'))='') as blank_pc,
+  count(*) filter (where addr_country !~ '^[A-Z]{2}$')          as bad_country,
+  count(*) filter (where not ship_same and ship_line1 is null)  as ship_no_line
+from accounts where deleted_at is null;
+SQL
+ live_rows | null_line1 | null_city | null_pc | blank_pc | bad_country | ship_no_line
+-----------+------------+-----------+---------+----------+-------------+--------------
+    418266 |       2209 |      1873 |    4410 |      212 |        3150 |          687
+(1 row)
+
+Assistant: Plenty. Before the details, the foreign key: does every accounts.id exist in party?
+
+$ psql ... -c "select count(*) as orphans from accounts a left join party p on p.id = a.id where a.deleted_at is null and p.id is null;"
+ orphans
+---------
+     131
+(1 row)
+
+Assistant: 131 live accounts have no matching party row. Let me see what they look like; the ids may be a gap in an earlier migration.
+
+$ psql ... -c "select a.id, left(a.legal_name,28) as name, a.created_at::date from accounts a left join party p on p.id=a.id where a.deleted_at is null and p.id is null order by a.id limit 6;"
+   id    |             name             | created_at
+---------+------------------------------+------------
+ 9100412 | Kestrel & Oake Freight Ltd   | 2021-11-08
+ 9100413 | Kestrel & Oake Freight Ltd   | 2021-11-08
+ 9100420 | Marguerite Delacroix-Anand   | 2021-11-09
+ 9100431 | Tern Hollow Cooperative      | 2021-11-09
+ 9100437 | Fiordland Cold Chain Pty     | 2021-11-10
+ 9100501 | Brannock Optical             | 2021-11-12
+
+Assistant: Contiguous-ish ids from a single week in November 2021, including a duplicated name. Looks like an import batch that the party backfill (0139) skipped. I'll check how 0139 selected its rows.
+
+$ rg -n 'accounts' db/migrations/0139_party_backfill.sql
+12:FROM accounts a
+13:WHERE a.deleted_at IS NULL
+14:  AND a.id < 9100000;   -- legacy import range handled in 0140
+
+$ ls db/migrations | sed -n '/^0140/p'
+0140_party_legacy_import.sql.skip
+
+User: that .skip, was it ever applied anywhere?
+
+Assistant: Checking the schema_migrations table on staging and the git history.
+
+$ psql ... -c "select version, applied_at from schema_migrations where version between '0138' and '0142' order by version;"
+ version |          applied_at
+---------+-------------------------------
+ 0138    | 2026-01-14 11:20:05.771+00
+ 0139    | 2026-01-14 11:20:09.203+00
+ 0141    | 2026-01-14 11:20:09.540+00
+ 0142    | 2026-01-21 15:02:44.118+00
+(4 rows)
+
+$ git log --format='%h %ad %an %s' --date=short -- db/migrations/0140_party_legacy_import.sql.skip
+e5b3190 2026-01-13 Joss Varga rename 0140 to .skip: import script times out on prod volume, rerun separately
+a7c4f02 2026-01-09 Joss Varga add 0140 legacy import (ids >= 9100000)
+
+Assistant: Not applied anywhere. It was renamed to .skip on January 13 with the note "rerun separately", and nobody reran it. That explains the 131 orphans on staging, and prod will have the same hole. This is a blocker for the foreign key regardless of how we fix the nulls. I would not generate party rows myself; whether those accounts should be parties is a domain decision. Moving on to the dry run with the orphans excluded, so we learn about the other failures.
+
+$ psql ... <<'SQL'
+begin;
+set local statement_timeout = '120s';
+insert into party_address (party_id, kind, line1, line2, city, region, postcode, country_code, valid_from)
+select a.id,'billing',a.addr_line1,a.addr_line2,a.addr_city,a.addr_region,a.addr_postcode,a.addr_country,a.created_at
+from accounts a join party p on p.id=a.id
+where a.deleted_at is null;
+rollback;
+SQL
+BEGIN
+SET
+ERROR:  null value in column "line1" of relation "party_address" violates not-null constraint
+DETAIL:  Failing row contains (18204411, 7012830, billing, null, null, Ghent, null, 9000, BE, 2019-05-02 10:04:51.220+00, null).
+ROLLBACK
+
+Assistant: First failure as predicted. The migration needs a policy for null line1, city and postcode. Options: skip those rows (they have no usable address anyway), or substitute a placeholder. A placeholder would pass the constraint and corrupt invoices, so I'd propose skipping and logging them to a side table. Let me see how many billing rows would be skipped and whether they overlap.
+
+$ psql ... <<'SQL'
+select
+  count(*) filter (where addr_line1 is null or addr_city is null or btrim(coalesce(addr_postcode,''))='') as unusable,
+  count(*) filter (where addr_line1 is null and addr_city is null and addr_postcode is null) as all_three
+from accounts a join party p on p.id=a.id where a.deleted_at is null;
+SQL
+ unusable | all_three
+----------+-----------
+     6384 |       931
+(1 row)
+
+Assistant: 6,384 of 418,135 joinable rows (1.5 percent). 931 are fully empty, the other 5,453 have some fields. For the partial ones a human may be able to recover data from the order history, so skipping them silently is wrong; I'll write them to a quarantine table. Now the country problem.
+
+$ psql ... -c "select addr_country, count(*) from accounts where deleted_at is null and addr_country !~ '^[A-Z]{2}\$' group by 1 order by 2 desc limit 8;"
+ addr_country | count
+--------------+-------
+ gb           |  1902
+ de           |   611
+ nl           |   344
+ uk           |   212
+ fr           |    57
+ be           |    14
+ u            |     5
+              |     5
+(8 rows)
+
+Assistant: Mostly lowercase, which upper() fixes. But "uk" is not an ISO 3166 code: the right code is GB. And the 5 single-letter "u" values and 5 empty-string rows can't be inferred; they go to quarantine with the rest. Lowercase fix and the uk mapping are mechanical. Also character(2) pads, so "u" is stored as "u " and fails the regex, consistent with the 3,150 total.
+
+I'll write the revised migration into a scratch file, not in db/migrations, so nothing is picked up by the runner.
+
+{"tool": "write_file", "args": {"path": "scratch/0147_dryrun.sql", "content": "begin;\nset local statement_timeout = '300s';\n\ncreate temp table addr_quarantine (account_id bigint, reason text, raw jsonb) on commit drop;\n\ninsert into addr_quarantine\nselect a.id,\n  case\n    when p.id is null then 'no party row'\n    when a.addr_line1 is null then 'null line1'\n    when a.addr_city is null then 'null city'\n    when btrim(coalesce(a.addr_postcode,'')) = '' then 'blank postcode'\n    else 'bad country' end,\n  to_jsonb(a)\nfrom accounts a left join party p on p.id = a.id\nwhere a.deleted_at is null and (\n  p.id is null or a.addr_line1 is null or a.addr_city is null\n  or btrim(coalesce(a.addr_postcode,'')) = ''\n  or upper(replace(coalesce(nullif(btrim(a.addr_country),''),'?'),'UK','GB')) !~ '^[A-Z]{2}$');\n\ninsert into party_address (party_id, kind, line1, line2, city, region, postcode, country_code, valid_from)\nselect a.id,'billing',a.addr_line1,a.addr_line2,a.addr_city,a.addr_region,btrim(a.addr_postcode),\n       upper(replace(btrim(a.addr_country),'UK','GB')), a.created_at\nfrom accounts a\nwhere a.deleted_at is null and a.id not in (select account_id from addr_quarantine);\n\nselect (select count(*) from party_address) as inserted, (select count(*) from addr_quarantine) as quarantined;\nrollback;\n"}}
+
+{"tool_result": {"ok": true}}
+
+$ psql ... -f scratch/0147_dryrun.sql
+BEGIN
+SET
+CREATE TABLE
+INSERT 0 6512
+INSERT 0 411754
+ inserted | quarantined
+----------+-------------
+   411754 |        6512
+(1 row)
+
+ROLLBACK
+
+Assistant: It ran clean: 411,754 inserted, 6,512 quarantined (131 orphans plus 6,381 data problems; one account overlaps, probably an orphan that also has a null city). 411,754 + 6,512 = 418,266, which equals live_rows, so every live account is accounted for exactly once.
+
+Now the part I held back: shipping rows. The unique index is on (party_id, kind) where valid_to is null. A party can have one open billing and one open shipping row. But are there duplicate account ids? No, id is the primary key. Fine. The next risk is more subtle: the shipping insert reuses billing's city and region, which for accounts that ship elsewhere can be wrong.
+
+$ psql ... -c "select count(*) as ship_diff_pc, count(*) filter (where left(ship_postcode,2) <> left(addr_postcode,2)) as different_prefix from accounts where deleted_at is null and not ship_same;"
+ ship_diff_pc | different_prefix
+--------------+------------------
+         9904 |             3188
+(1 row)
+
+Assistant: Of 9,904 accounts with a separate shipping address, 3,188 have a postcode prefix different from billing's. Given those prefixes differ, copying billing's city onto the shipping row is likely wrong for roughly a third of them. The old schema can't tell us the shipping city, so the honest options are NULL (blocked by NOT NULL) or deriving from a postcode lookup table. Do we have one?
+
+$ psql ... -c "\dt *postcode*"
+                  List of relations
+ Schema |        Name         | Type  |  Owner
+--------+---------------------+-------+----------
+ public | postcode_locality   | table | billing
+(1 row)
+
+$ psql ... -c "select country_code, count(*) from postcode_locality group by 1 order by 2 desc limit 5;"
+ country_code | count
+--------------+--------
+ GB           | 1771201
+ NL           |  487220
+ DE           |  210330
+ BE           |   44102
+ FR           |       0
+(5 rows)
+
+Assistant: A usable lookup for GB, NL, DE and BE but nothing for FR. Let me test how many differing-prefix shipping rows can be resolved.
+
+$ psql ... <<'SQL'
+select count(*) as resolvable
+from accounts a
+join postcode_locality l on l.country_code = upper(a.addr_country) and l.postcode = upper(replace(a.ship_postcode,' ',''))
+where a.deleted_at is null and not a.ship_same and left(a.ship_postcode,2) <> left(a.addr_postcode,2);
+SQL
+ resolvable
+------------
+       2866
+(1 row)
+
+Assistant: 2,866 of 3,188 resolve; 322 do not (FR accounts, malformed postcodes). Summary for the cutover meeting follows.
+
+Blockers: (1) 131 live accounts with no party row because 0140 was never applied; they need a decision, not a script. (2) 6,381 further accounts have unusable billing addresses; the revised dry run quarantines them. Resolved by transform: 3,150 country codes, apart from 10 unrecoverable ones. Open question: shipping city for 322 rows.
+
+User: skip the 322, quarantine them with reason 'ship city unknown'. and ask Joss about 0140 before anything else. is the quarantine temp table going to survive the commit though
+
+Assistant: No. I declared it `on commit drop`, which is right for the dry run and fatal for the real one; quarantined rows would vanish at commit. For the real migration it must be a permanent table, `address_migration_quarantine`, created in the same migration so it ships with it. I'll update the scratch file accordingly and run the dry run once more, still ending in ROLLBACK.
+
+$ psql ... -f scratch/0147_dryrun_v2.sql
+BEGIN
+SET
+CREATE TABLE
+INSERT 0 6512
+INSERT 0 411754
+INSERT 0 9582
+INSERT 0 322
+ inserted_total | quarantined_total
+----------------+-------------------
+         421336 |              6834
+(1 row)
+
+ROLLBACK
+
+Assistant: 411,754 billing plus 9,582 shipping gives 421,336 inserted; 6,512 plus 322 gives 6,834 quarantined. Nothing was committed: `select count(*) from party_address` is still 0 on staging.
+
+$ psql ... -c "select count(*) from party_address;"
+ count
+-------
+     0

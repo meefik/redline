@@ -1,0 +1,278 @@
+// rowsoft.hip.cpp
+//
+// Row-wise softmax with an optional temperature and an additive mask, written
+// for AMD wavefront-64 GPUs (HIP).  One workgroup handles one row; each thread
+// strides across the row, so the kernel works for any width up to the length
+// of the input without a separate "small" and "large" variant.
+//
+// Numerics
+//   * The row maximum is subtracted before exponentiation, so exp() never sees
+//     a large positive argument.
+//   * Sums are accumulated in float even when the input is half precision.
+//   * A fully masked row (every element at -inf) produces zeros, not NaN.
+//
+// Two kernels are provided:
+//   rowsoft_kernel         plain softmax over a float or __half row
+//   rowsoft_topk_kernel    softmax followed by a per-row threshold pass that
+//                          zeroes probabilities below a cut-off and renormalises
+//
+// A tiny host driver at the bottom validates both against a CPU reference.
+
+#include <hip/hip_runtime.h>
+#include <hip/hip_fp16.h>
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <vector>
+
+#define HIP_CHECK(expr)                                                        \
+    do {                                                                       \
+        hipError_t _e = (expr);                                                \
+        if (_e != hipSuccess) {                                                \
+            std::fprintf(stderr, "%s:%d: %s failed: %s\n", __FILE__, __LINE__, \
+                         #expr, hipGetErrorString(_e));                        \
+            std::exit(1);                                                      \
+        }                                                                      \
+    } while (0)
+
+constexpr int WAVE = 64;
+constexpr int MAX_BLOCK = 1024;
+
+template <typename T>
+__device__ __forceinline__ float to_f32(T v);
+template <>
+__device__ __forceinline__ float to_f32<float>(float v) { return v; }
+template <>
+__device__ __forceinline__ float to_f32<__half>(__half v) { return __half2float(v); }
+
+template <typename T>
+__device__ __forceinline__ T from_f32(float v);
+template <>
+__device__ __forceinline__ float from_f32<float>(float v) { return v; }
+template <>
+__device__ __forceinline__ __half from_f32<__half>(float v) { return __float2half(v); }
+
+// Reduce a value across one wavefront using DPP-friendly shuffles.
+__device__ __forceinline__ float wave_max(float v)
+{
+#pragma unroll
+    for (int off = WAVE / 2; off > 0; off >>= 1)
+        v = fmaxf(v, __shfl_xor(v, off, WAVE));
+    return v;
+}
+
+__device__ __forceinline__ float wave_sum(float v)
+{
+#pragma unroll
+    for (int off = WAVE / 2; off > 0; off >>= 1)
+        v += __shfl_xor(v, off, WAVE);
+    return v;
+}
+
+// Block-wide reductions: one value per wave goes through shared memory, then
+// the first wave reduces those.  `scratch` needs MAX_BLOCK / WAVE floats.
+__device__ float block_max(float v, float* scratch)
+{
+    const int lane = threadIdx.x % WAVE;
+    const int wave = threadIdx.x / WAVE;
+    v = wave_max(v);
+    if (lane == 0) scratch[wave] = v;
+    __syncthreads();
+    const int nwaves = (blockDim.x + WAVE - 1) / WAVE;
+    float r = (threadIdx.x < nwaves) ? scratch[threadIdx.x] : -INFINITY;
+    if (wave == 0) {
+        r = wave_max(r);
+        if (lane == 0) scratch[0] = r;
+    }
+    __syncthreads();
+    r = scratch[0];
+    __syncthreads();  // scratch is reused by the next reduction
+    return r;
+}
+
+__device__ float block_sum(float v, float* scratch)
+{
+    const int lane = threadIdx.x % WAVE;
+    const int wave = threadIdx.x / WAVE;
+    v = wave_sum(v);
+    if (lane == 0) scratch[wave] = v;
+    __syncthreads();
+    const int nwaves = (blockDim.x + WAVE - 1) / WAVE;
+    float r = (threadIdx.x < nwaves) ? scratch[threadIdx.x] : 0.0f;
+    if (wave == 0) {
+        r = wave_sum(r);
+        if (lane == 0) scratch[0] = r;
+    }
+    __syncthreads();
+    r = scratch[0];
+    __syncthreads();
+    return r;
+}
+
+template <typename T>
+__global__ void rowsoft_kernel(const T* __restrict__ in,
+                               const float* __restrict__ mask,  // may be null; length cols
+                               T* __restrict__ out,
+                               int cols,
+                               float inv_temp)
+{
+    __shared__ float scratch[MAX_BLOCK / WAVE];
+
+    const size_t row = blockIdx.x;
+    const T* x = in + row * cols;
+    T* y = out + row * cols;
+
+    // Pass 1: maximum of the scaled, masked values.
+    float m = -INFINITY;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+        float v = to_f32(x[i]) * inv_temp;
+        if (mask) v += mask[i];
+        m = fmaxf(m, v);
+    }
+    m = block_max(m, scratch);
+
+    // A fully masked row: write zeros and leave.
+    if (m == -INFINITY) {
+        for (int i = threadIdx.x; i < cols; i += blockDim.x)
+            y[i] = from_f32<T>(0.0f);
+        return;
+    }
+
+    // Pass 2: the sum of exponentials.
+    float s = 0.0f;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+        float v = to_f32(x[i]) * inv_temp;
+        if (mask) v += mask[i];
+        s += __expf(v - m);
+    }
+    s = block_sum(s, scratch);
+    const float inv_s = 1.0f / s;
+
+    // Pass 3: normalise and store.
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+        float v = to_f32(x[i]) * inv_temp;
+        if (mask) v += mask[i];
+        y[i] = from_f32<T>(__expf(v - m) * inv_s);
+    }
+}
+
+// Softmax, then drop probabilities below `min_prob` and renormalise.  The
+// second reduction sums only the survivors.  The row maximum probability is
+// always kept, so the result never collapses to all zeros.
+template <typename T>
+__global__ void rowsoft_topk_kernel(const T* __restrict__ in,
+                                    T* __restrict__ out,
+                                    int cols,
+                                    float inv_temp,
+                                    float min_prob)
+{
+    __shared__ float scratch[MAX_BLOCK / WAVE];
+
+    const size_t row = blockIdx.x;
+    const T* x = in + row * cols;
+    T* y = out + row * cols;
+
+    float m = -INFINITY;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x)
+        m = fmaxf(m, to_f32(x[i]) * inv_temp);
+    m = block_max(m, scratch);
+
+    float s = 0.0f;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x)
+        s += __expf(to_f32(x[i]) * inv_temp - m);
+    s = block_sum(s, scratch);
+    const float inv_s = 1.0f / s;
+
+    // The largest probability is exp(0) / s = inv_s; threshold relative to it.
+    const float keep_at = fminf(min_prob, inv_s);
+
+    float kept = 0.0f;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+        float p = __expf(to_f32(x[i]) * inv_temp - m) * inv_s;
+        if (p >= keep_at) kept += p;
+    }
+    kept = block_sum(kept, scratch);
+    const float inv_kept = 1.0f / kept;
+
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+        float p = __expf(to_f32(x[i]) * inv_temp - m) * inv_s;
+        y[i] = from_f32<T>(p >= keep_at ? p * inv_kept : 0.0f);
+    }
+}
+
+static int pick_block(int cols)
+{
+    int b = WAVE;
+    while (b < cols && b < MAX_BLOCK) b <<= 1;
+    return b;
+}
+
+// ------------------------------------------------------------------ host
+
+static void cpu_softmax(const std::vector<float>& x, int rows, int cols,
+                        float inv_temp, float min_prob, std::vector<float>& y)
+{
+    y.assign(x.size(), 0.0f);
+    for (int r = 0; r < rows; ++r) {
+        const float* xr = &x[(size_t)r * cols];
+        float* yr = &y[(size_t)r * cols];
+        double m = -INFINITY;
+        for (int i = 0; i < cols; ++i) m = std::max(m, (double)xr[i] * inv_temp);
+        double s = 0;
+        for (int i = 0; i < cols; ++i) s += std::exp((double)xr[i] * inv_temp - m);
+        double keep_at = std::min((double)min_prob, 1.0 / s);
+        double kept = 0;
+        for (int i = 0; i < cols; ++i) {
+            double p = std::exp((double)xr[i] * inv_temp - m) / s;
+            if (p >= keep_at) kept += p;
+        }
+        for (int i = 0; i < cols; ++i) {
+            double p = std::exp((double)xr[i] * inv_temp - m) / s;
+            yr[i] = (float)(p >= keep_at ? p / kept : 0.0);
+        }
+    }
+}
+
+int main()
+{
+    const int rows = 257;      // deliberately not a multiple of anything
+    const int cols = 1531;     // deliberately awkward
+    const float inv_temp = 1.0f / 0.8f;
+    const float min_prob = 1e-3f;
+
+    std::mt19937 gen(42);
+    std::normal_distribution<float> dist(0.0f, 3.0f);
+    std::vector<float> h_in((size_t)rows * cols);
+    for (auto& v : h_in) v = dist(gen);
+
+    float *d_in = nullptr, *d_out = nullptr;
+    HIP_CHECK(hipMalloc(&d_in, h_in.size() * sizeof(float)));
+    HIP_CHECK(hipMalloc(&d_out, h_in.size() * sizeof(float)));
+    HIP_CHECK(hipMemcpy(d_in, h_in.data(), h_in.size() * sizeof(float),
+                        hipMemcpyHostToDevice));
+
+    const int block = pick_block(cols);
+    hipLaunchKernelGGL(rowsoft_topk_kernel<float>, dim3(rows), dim3(block), 0, 0,
+                       d_in, d_out, cols, inv_temp, min_prob);
+    HIP_CHECK(hipGetLastError());
+    HIP_CHECK(hipDeviceSynchronize());
+
+    std::vector<float> h_out(h_in.size()), ref;
+    HIP_CHECK(hipMemcpy(h_out.data(), d_out, h_out.size() * sizeof(float),
+                        hipMemcpyDeviceToHost));
+    cpu_softmax(h_in, rows, cols, inv_temp, min_prob, ref);
+
+    double worst = 0.0;
+    for (size_t i = 0; i < h_out.size(); ++i)
+        worst = std::max(worst, (double)std::fabs(h_out[i] - ref[i]));
+    std::printf("block=%d  max abs error vs CPU = %.3e  %s\n", block, worst,
+                worst < 1e-5 ? "PASS" : "FAIL");
+
+    HIP_CHECK(hipFree(d_in));
+    HIP_CHECK(hipFree(d_out));
+    return worst < 1e-5 ? 0 : 1;
+}

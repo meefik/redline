@@ -1,0 +1,212 @@
+# advection_diffusion.jl
+#
+# A one-dimensional advection-diffusion solver for a dissolved tracer in a
+# narrow estuary channel, written to compare two time-stepping schemes and
+# to measure convergence against an analytic solution.
+#
+# Equation:   dc/dt + u dc/dx = D d2c/dx2
+#
+# Domain [0, L] with a fixed concentration at the inlet and a zero-gradient
+# outflow. The analytic comparison uses a Gaussian pulse in an unbounded
+# domain, whose exact evolution is a translated, widening Gaussian.
+#
+# Run:  julia advection_diffusion.jl
+# Needs only the standard library (LinearAlgebra, Printf).
+
+using LinearAlgebra
+using Printf
+
+# ---------------------------------------------------------------------------
+# Problem description
+# ---------------------------------------------------------------------------
+
+"""
+    Channel
+
+Physical and numerical parameters. Lengths in metres, time in seconds.
+"""
+Base.@kwdef struct Channel
+    L::Float64 = 2000.0       # channel length
+    u::Float64 = 0.15         # mean flow speed
+    D::Float64 = 4.0          # dispersion coefficient
+    n::Int = 400              # number of grid cells
+end
+
+dx(ch::Channel) = ch.L / ch.n
+grid(ch::Channel) = [(i - 0.5) * dx(ch) for i in 1:ch.n]   # cell centres
+
+"""
+    gaussian_exact(x, t, ch; x0, mass, s0)
+
+Exact solution for a Gaussian pulse of initial width `s0` released at `x0`.
+Advection shifts the centre by `u*t`; dispersion grows the variance by `2*D*t`.
+"""
+function gaussian_exact(x, t, ch::Channel; x0 = 400.0, mass = 1.0, s0 = 25.0)
+    var = s0^2 + 2 * ch.D * t
+    return @. mass / sqrt(2π * var) * exp(-(x - x0 - ch.u * t)^2 / (2 * var))
+end
+
+# ---------------------------------------------------------------------------
+# Spatial operators
+# ---------------------------------------------------------------------------
+
+"""
+    tridiag(n, lower, diag, upper)
+
+Build a tridiagonal matrix as a dense `Tridiagonal`, which has an O(n)
+solver in LinearAlgebra.
+"""
+tridiag(n, lo, di, up) = Tridiagonal(fill(lo, n - 1), fill(di, n), fill(up, n - 1))
+
+"""
+    explicit_step!(cnew, c, ch, dt)
+
+Forward Euler in time, first-order upwind for advection and central
+differences for diffusion. Stable only if the cell Courant number
+`u*dt/dx` and the diffusion number `D*dt/dx^2` satisfy
+`cfl + 2*dnum <= 1` (a sufficient condition for this combination).
+"""
+function explicit_step!(cnew, c, ch::Channel, dt)
+    h = dx(ch)
+    cfl  = ch.u * dt / h
+    dnum = ch.D * dt / h^2
+    n = length(c)
+    @inbounds for i in 1:n
+        left  = i == 1 ? c[1] : c[i-1]       # inlet ghost cell: hold value
+        right = i == n ? c[n] : c[i+1]       # zero-gradient outflow
+        cnew[i] = c[i] - cfl * (c[i] - left) + dnum * (right - 2c[i] + left)
+    end
+    return cnew
+end
+
+"""
+    crank_nicolson_matrices(ch, dt)
+
+Return the left and right matrices of the Crank-Nicolson scheme with
+central differencing for advection and diffusion, so that
+`A * c_new = B * c_old`. Boundaries use ghost values that replicate the
+end cell, which folds into the first and last diagonal entries.
+"""
+function crank_nicolson_matrices(ch::Channel, dt)
+    h = dx(ch)
+    a = ch.u * dt / (4h)      # advection coefficient (half-step, central)
+    d = ch.D * dt / (2h^2)    # diffusion coefficient (half-step)
+    n = ch.n
+
+    lo = -a - d
+    di = 1 + 2d
+    up =  a - d
+    A = Matrix(tridiag(n, lo, di, up))
+    B = Matrix(tridiag(n, -lo, 2 - di, -up))
+
+    # Replicated ghost cells: the missing neighbour equals the end cell.
+    A[1, 1] += lo;  B[1, 1] += -lo
+    A[n, n] += up;  B[n, n] += -up
+    return Tridiagonal(diag(A, -1), diag(A), diag(A, 1)), Tridiagonal(diag(B, -1), diag(B), diag(B, 1))
+end
+
+# ---------------------------------------------------------------------------
+# Time integration drivers
+# ---------------------------------------------------------------------------
+
+"""
+    run_explicit(ch, c0, t_end)
+
+Take the largest stable explicit step, advance to `t_end`, and return the
+final field together with the number of steps taken.
+"""
+function run_explicit(ch::Channel, c0, t_end)
+    h = dx(ch)
+    # Choose dt so that cfl + 2*dnum = 0.9, leaving a safety margin.
+    dt_max = 0.9 / (ch.u / h + 2ch.D / h^2)
+    steps = ceil(Int, t_end / dt_max)
+    dt = t_end / steps
+    c, tmp = copy(c0), similar(c0)
+    for _ in 1:steps
+        explicit_step!(tmp, c, ch, dt)
+        c, tmp = tmp, c
+    end
+    return c, steps
+end
+
+"""
+    run_cn(ch, c0, t_end, steps)
+
+Crank-Nicolson with a fixed number of steps. Unconditionally stable, second
+order in time, so `steps` can be far smaller than the explicit scheme needs.
+"""
+function run_cn(ch::Channel, c0, t_end, steps)
+    dt = t_end / steps
+    A, B = crank_nicolson_matrices(ch, dt)
+    F = lu(A)                  # factor once, reuse every step
+    c = copy(c0)
+    for _ in 1:steps
+        c = F \ (B * c)
+    end
+    return c, steps
+end
+
+# ---------------------------------------------------------------------------
+# Error measures and convergence study
+# ---------------------------------------------------------------------------
+
+l2err(a, b, h) = sqrt(h * sum(abs2, a .- b))
+mass(c, h) = h * sum(c)
+
+"""
+    convergence(ns; t_end)
+
+Refine the grid over `ns`, solve with both schemes and report L2 error
+against the exact solution plus the observed order of accuracy between
+successive refinements.
+"""
+function convergence(ns; t_end = 1200.0)
+    println("  cells    dx(m)   explicit err   steps   CN err        steps")
+    prev = (NaN, NaN)
+    for n in ns
+        ch = Channel(n = n)
+        x = grid(ch)
+        h = dx(ch)
+        c0 = gaussian_exact(x, 0.0, ch)
+        exact = gaussian_exact(x, t_end, ch)
+
+        ce, se = run_explicit(ch, c0, t_end)
+        cc, sc = run_cn(ch, c0, t_end, 120)
+
+        ee = l2err(ce, exact, h)
+        ec = l2err(cc, exact, h)
+        @printf("%7d %8.2f  %12.4e %7d  %12.4e %7d\n", n, h, ee, se, ec, sc)
+        if !isnan(prev[1])
+            @printf("          observed order: explicit %.2f, CN %.2f\n",
+                    log2(prev[1] / ee), log2(prev[2] / ec))
+        end
+        prev = (ee, ec)
+    end
+end
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+function main()
+    ch = Channel()
+    x = grid(ch)
+    h = dx(ch)
+    c0 = gaussian_exact(x, 0.0, ch)
+    t_end = 1200.0
+
+    ce, se = run_explicit(ch, c0, t_end)
+    cc, _  = run_cn(ch, c0, t_end, 120)
+    exact  = gaussian_exact(x, t_end, ch)
+
+    println("Tracer pulse after $(t_end) s")
+    @printf("  mass initial %.6f, explicit %.6f, CN %.6f\n",
+            mass(c0, h), mass(ce, h), mass(cc, h))
+    @printf("  peak at x = %.1f m (exact %.1f m)\n",
+            x[argmax(cc)], 400.0 + ch.u * t_end)
+    @printf("  explicit took %d steps, CN took 120\n", se)
+    println()
+    convergence([100, 200, 400, 800])
+end
+
+main()

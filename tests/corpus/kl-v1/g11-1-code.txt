@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tide Pool Inventory</title>
+<style>
+  :root {
+    --bg: #f6f3ec;
+    --card: #ffffff;
+    --ink: #1d2327;
+    --muted: #5d6a70;
+    --line: #d9d3c4;
+    --accent: #0b6e69;
+    --warn: #9a4b00;
+    --bad: #a3202f;
+    --focus: #1a5fd0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 16px 64px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.45 system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: end;
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px;
+  }
+  .controls label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 3px; }
+  .controls input[type=search], .controls select {
+    font: inherit; padding: 8px 10px; min-height: 40px;
+    border: 1px solid var(--line); border-radius: 6px; background: #fff;
+  }
+  .controls input[type=range] { width: 150px; }
+  button {
+    font: inherit; cursor: pointer; min-height: 40px; padding: 0 14px;
+    border-radius: 6px; border: 1px solid var(--accent);
+    background: var(--accent); color: #fff;
+  }
+  button.ghost { background: transparent; color: var(--accent); }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  #count { margin: 14px 2px 8px; color: var(--muted); font-size: .9rem; }
+  table { width: 100%; border-collapse: collapse; background: var(--card);
+          border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
+  th { background: #efe9da; font-size: .85rem; white-space: nowrap; }
+  th button {
+    all: unset; cursor: pointer; display: inline-flex; gap: 6px; align-items: center;
+  }
+  th button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  .pill {
+    display: inline-block; padding: 1px 9px; border-radius: 999px;
+    font-size: .78rem; border: 1px solid currentColor;
+  }
+  .ok { color: var(--accent); }
+  .soon { color: var(--warn); }
+  .gone { color: var(--bad); }
+  .empty { padding: 28px; text-align: center; color: var(--muted); }
+  @media (max-width: 600px) {
+    thead { display: none; }
+    tr { display: block; border-bottom: 1px solid var(--line); padding: 8px 0; }
+    td { display: flex; justify-content: space-between; border: 0; padding: 4px 12px; }
+    td::before { content: attr(data-label); color: var(--muted); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    tbody tr { animation: fade .18s ease-out; }
+    @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tide Pool Inventory</h1>
+  <p class="sub">Click a column heading to sort. Hold Shift to add a second sort key. Filters combine.</p>
+
+  <form class="controls" id="filters" role="search" aria-label="Filter inventory">
+    <div>
+      <label for="q">Name contains</label>
+      <input id="q" type="search" placeholder="e.g. urchin">
+    </div>
+    <div>
+      <label for="zone">Zone</label>
+      <select id="zone"><option value="">All zones</option></select>
+    </div>
+    <div>
+      <label for="maxdays">Expires within <output id="daysOut">60</output> days</label>
+      <input id="maxdays" type="range" min="0" max="120" step="5" value="60">
+    </div>
+    <div>
+      <label for="lowOnly">&nbsp;</label>
+      <button type="button" id="lowOnly" class="ghost" aria-pressed="false">Low stock only</button>
+    </div>
+    <div>
+      <label for="reset">&nbsp;</label>
+      <button type="reset" id="reset">Reset</button>
+    </div>
+  </form>
+
+  <div id="count" role="status" aria-live="polite"></div>
+
+  <table id="grid">
+    <thead>
+      <tr>
+        <th scope="col" aria-sort="none"><button data-key="name">Item <span class="arrow"></span></button></th>
+        <th scope="col" aria-sort="none"><button data-key="zone">Zone <span class="arrow"></span></button></th>
+        <th scope="col" class="num" aria-sort="none"><button data-key="qty">Qty <span class="arrow"></span></button></th>
+        <th scope="col" class="num" aria-sort="none"><button data-key="par">Par <span class="arrow"></span></button></th>
+        <th scope="col" class="num" aria-sort="none"><button data-key="days">Days left <span class="arrow"></span></button></th>
+        <th scope="col">Status</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  // Invented data. "days" is days until expiry; null means non-perishable.
+  const ROWS = [
+    { name: "Kelp noodles",        zone: "Dry shelf",  qty: 42,  par: 30, days: 210 },
+    { name: "Sea urchin roe",      zone: "Cold 1",     qty: 6,   par: 10, days: 3 },
+    { name: "Pickled samphire",    zone: "Cold 2",     qty: 18,  par: 12, days: 75 },
+    { name: "Smoked eel fillets",  zone: "Cold 1",     qty: 9,   par: 8,  days: 14 },
+    { name: "Dulse flakes",        zone: "Dry shelf",  qty: 5,   par: 15, days: 160 },
+    { name: "Whelk, shucked",      zone: "Freezer",    qty: 31,  par: 20, days: 95 },
+    { name: "Razor clams",         zone: "Cold 1",     qty: 12,  par: 12, days: 2 },
+    { name: "Bladderwrack tea",    zone: "Dry shelf",  qty: 64,  par: 25, days: null },
+    { name: "Cured roe, salmon",   zone: "Cold 2",     qty: 4,   par: 6,  days: 22 },
+    { name: "Tamarind paste",      zone: "Dry shelf",  qty: 11,  par: 8,  days: 400 },
+    { name: "Crab stock, frozen",  zone: "Freezer",    qty: 27,  par: 30, days: 58 },
+    { name: "Fermented sea beans", zone: "Cold 2",     qty: 20,  par: 10, days: 41 },
+    { name: "Mussel brine",        zone: "Cold 1",     qty: 3,   par: 5,  days: 9 },
+    { name: "Nori sheets",         zone: "Dry shelf",  qty: 150, par: 60, days: 330 }
+  ];
+
+  const $ = (sel) => document.querySelector(sel);
+  const tbody = $("#grid tbody");
+  const state = {
+    q: "",
+    zone: "",
+    maxDays: 60,
+    lowOnly: false,
+    // Ordered list of {key, dir}; first entry is the primary key.
+    sorts: [{ key: "days", dir: 1 }]
+  };
+
+  // Populate the zone drop-down from the data so it can never drift out of sync.
+  [...new Set(ROWS.map((r) => r.zone))].sort().forEach((z) => {
+    const o = document.createElement("option");
+    o.value = o.textContent = z;
+    $("#zone").appendChild(o);
+  });
+
+  // Non-perishables have days === null. They sort last in either direction,
+  // otherwise a descending sort would put them above items about to expire.
+  function compare(a, b, key, dir) {
+    const x = a[key], y = b[key];
+    if (x === null && y === null) return 0;
+    if (x === null) return 1;
+    if (y === null) return -1;
+    if (typeof x === "string") return x.localeCompare(y, undefined, { sensitivity: "base" }) * dir;
+    return (x - y) * dir;
+  }
+
+  function statusOf(r) {
+    if (r.days !== null && r.days <= 3) return { text: "Use today", cls: "gone" };
+    if (r.qty < r.par)                  return { text: "Reorder",   cls: "soon" };
+    if (r.days !== null && r.days <= 14) return { text: "Expiring",  cls: "soon" };
+    return { text: "Fine", cls: "ok" };
+  }
+
+  function visibleRows() {
+    const needle = state.q.trim().toLowerCase();
+    return ROWS
+      .filter((r) => !needle || r.name.toLowerCase().includes(needle))
+      .filter((r) => !state.zone || r.zone === state.zone)
+      // A perishable-window filter should not hide shelf-stable goods.
+      .filter((r) => r.days === null || r.days <= state.maxDays)
+      .filter((r) => !state.lowOnly || r.qty < r.par)
+      .sort((a, b) => {
+        for (const s of state.sorts) {
+          const c = compare(a, b, s.key, s.dir);
+          if (c !== 0) return c;
+        }
+        return a.name.localeCompare(b.name);
+      });
+  }
+
+  function cell(label, text, cls) {
+    const td = document.createElement("td");
+    td.dataset.label = label;
+    td.textContent = text;
+    if (cls) td.className = cls;
+    return td;
+  }
+
+  function render() {
+    const rows = visibleRows();
+    tbody.replaceChildren();
+
+    if (rows.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "empty";
+      td.textContent = "Nothing matches. Loosen a filter.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      const st = statusOf(r);
+      tr.append(
+        cell("Item", r.name),
+        cell("Zone", r.zone),
+        cell("Qty", r.qty, "num"),
+        cell("Par", r.par, "num"),
+        cell("Days left", r.days === null ? "n/a" : r.days, "num")
+      );
+      const tdStatus = document.createElement("td");
+      tdStatus.dataset.label = "Status";
+      const pill = document.createElement("span");
+      pill.className = "pill " + st.cls;
+      pill.textContent = st.text;
+      tdStatus.appendChild(pill);
+      tr.appendChild(tdStatus);
+      tbody.appendChild(tr);
+    }
+
+    $("#count").textContent = rows.length + " of " + ROWS.length + " items shown";
+    updateHeaders();
+  }
+
+  function updateHeaders() {
+    document.querySelectorAll("th[aria-sort]").forEach((th) => {
+      const key = th.querySelector("button").dataset.key;
+      const idx = state.sorts.findIndex((s) => s.key === key);
+      const arrow = th.querySelector(".arrow");
+      if (idx === -1) {
+        th.setAttribute("aria-sort", "none");
+        arrow.textContent = "";
+      } else {
+        const asc = state.sorts[idx].dir === 1;
+        th.setAttribute("aria-sort", asc ? "ascending" : "descending");
+        // A small digit marks secondary keys so users can see the order of precedence.
+        arrow.textContent = (asc ? "▲" : "▼") + (state.sorts.length > 1 ? idx + 1 : "");
+      }
+    });
+  }
+
+  document.querySelector("thead").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-key]");
+    if (!btn) return;
+    const key = btn.dataset.key;
+    const existing = state.sorts.findIndex((s) => s.key === key);
+
+    if (e.shiftKey) {
+      // Shift-click appends a key, or flips it if already present.
+      if (existing === -1) state.sorts.push({ key, dir: 1 });
+      else state.sorts[existing].dir *= -1;
+    } else if (existing === 0 && state.sorts.length === 1) {
+      state.sorts[0].dir *= -1;
+    } else {
+      state.sorts = [{ key, dir: 1 }];
+    }
+    render();
+  });
+
+  $("#q").addEventListener("input", (e) => { state.q = e.target.value; render(); });
+  $("#zone").addEventListener("change", (e) => { state.zone = e.target.value; render(); });
+  $("#maxdays").addEventListener("input", (e) => {
+    state.maxDays = Number(e.target.value);
+    $("#daysOut").textContent = state.maxDays;
+    render();
+  });
+  $("#lowOnly").addEventListener("click", (e) => {
+    state.lowOnly = !state.lowOnly;
+    e.currentTarget.setAttribute("aria-pressed", String(state.lowOnly));
+    e.currentTarget.classList.toggle("ghost", !state.lowOnly);
+    render();
+  });
+  $("#filters").addEventListener("reset", () => {
+    // The form resets the inputs after this event fires, so defer reading them.
+    setTimeout(() => {
+      state.q = "";
+      state.zone = "";
+      state.maxDays = 60;
+      state.lowOnly = false;
+      state.sorts = [{ key: "days", dir: 1 }];
+      $("#daysOut").textContent = "60";
+      $("#lowOnly").setAttribute("aria-pressed", "false");
+      $("#lowOnly").classList.add("ghost");
+      render();
+    }, 0);
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,211 @@
+# clean_stream_gauges.R
+#
+# Cleaning pipeline for hourly river stage readings from a network of
+# unattended gauges. The raw export is one CSV per station with messy
+# timestamps, sentinel values for sensor faults, duplicated rows after
+# radio retransmissions, and the occasional unit mix-up (centimetres
+# reported by a station that should be reporting metres).
+#
+# Usage from the shell:
+#   Rscript clean_stream_gauges.R raw/ cleaned/ --max-gap 6
+#
+# Output: one tidy CSV per station plus qc_summary.csv describing what was
+# changed, so that every edit can be audited later.
+
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(readr)
+  library(lubridate)
+  library(purrr)
+  library(stringr)
+})
+
+# ---- configuration ---------------------------------------------------------
+
+SENTINELS      <- c(-9999, -999, 9999, 99999)   # values that mean "no reading"
+STAGE_MIN_M    <- 0.00                          # physically impossible below
+STAGE_MAX_M    <- 12.00                         # flood-of-record plus margin
+SPIKE_Z        <- 6                             # robust z-score for spikes
+DEFAULT_GAP_H  <- 6                             # longest gap we interpolate
+
+# ---- helpers ---------------------------------------------------------------
+
+#' Parse the several timestamp formats found in the archive.
+#'
+#' Older loggers write "31/12/2019 23:00", newer ones ISO 8601 with an
+#' offset. Anything that parses under none of the formats becomes NA and
+#' is counted by the caller, not silently dropped here.
+parse_stamp <- function(x) {
+  parsed <- parse_date_time(
+    x,
+    orders = c("Ymd HMS", "Ymd HM", "dmY HM", "dmY HMS", "Ymd HMSz"),
+    tz = "UTC", quiet = TRUE
+  )
+  with_tz(parsed, "UTC")
+}
+
+#' Median absolute deviation based z-score; resistant to the spikes it
+#' is trying to find, unlike the ordinary standard deviation.
+robust_z <- function(x) {
+  m <- median(x, na.rm = TRUE)
+  s <- mad(x, na.rm = TRUE)
+  if (is.na(s) || s == 0) return(rep(0, length(x)))
+  (x - m) / s
+}
+
+#' Guess whether a station reports centimetres instead of metres.
+#'
+#' The decision uses the whole record: if the median stage is above the
+#' physical maximum but would fall inside the range when divided by 100,
+#' the whole station is converted. Mixed units inside one station are not
+#' handled; those are flagged for a human.
+detect_unit_scale <- function(stage) {
+  med <- median(stage, na.rm = TRUE)
+  if (is.na(med)) return(1)
+  if (med > STAGE_MAX_M && med / 100 <= STAGE_MAX_M) 0.01 else 1
+}
+
+#' Fill short gaps by linear interpolation and mark which values were
+#' filled, so later analysis can exclude them.
+fill_short_gaps <- function(df, max_gap) {
+  df <- df %>% arrange(time)
+  runs <- rle(is.na(df$stage_m))
+  ends   <- cumsum(runs$lengths)
+  starts <- ends - runs$lengths + 1
+  df$imputed <- FALSE
+  for (i in seq_along(runs$lengths)) {
+    if (!runs$values[i]) next
+    s <- starts[i]; e <- ends[i]
+    # Gaps at either end of the record have nothing to interpolate between.
+    if (s == 1 || e == nrow(df)) next
+    if (runs$lengths[i] > max_gap) next
+    left  <- df$stage_m[s - 1]
+    right <- df$stage_m[e + 1]
+    if (is.na(left) || is.na(right)) next
+    df$stage_m[s:e] <- seq(left, right, length.out = runs$lengths[i] + 2)[-c(1, runs$lengths[i] + 2)]
+    df$imputed[s:e] <- TRUE
+  }
+  df
+}
+
+# ---- per-station cleaning --------------------------------------------------
+
+clean_station <- function(path, max_gap) {
+  station <- str_remove(basename(path), "\\.csv$")
+  raw <- read_csv(path, col_types = cols(.default = col_character()),
+                  show_col_types = FALSE)
+
+  log <- list(station = station, rows_in = nrow(raw))
+
+  df <- raw %>%
+    transmute(
+      time    = parse_stamp(timestamp),
+      stage_m = suppressWarnings(as.numeric(stage)),
+      temp_c  = suppressWarnings(as.numeric(water_temp))
+    )
+
+  log$bad_timestamps <- sum(is.na(df$time))
+  df <- df %>% filter(!is.na(time))
+
+  # Radio retransmissions repeat the same row; keep the first of each pair
+  # of identical (time, stage) values.
+  before <- nrow(df)
+  df <- df %>% distinct(time, stage_m, .keep_all = TRUE)
+  log$duplicates <- before - nrow(df)
+
+  # Same timestamp, different stage: ambiguous, keep the median.
+  df <- df %>%
+    group_by(time) %>%
+    summarise(stage_m = median(stage_m, na.rm = TRUE),
+              temp_c  = median(temp_c,  na.rm = TRUE),
+              .groups = "drop") %>%
+    mutate(across(c(stage_m, temp_c), ~ ifelse(is.nan(.x), NA_real_, .x)))
+
+  # Sentinels and physical limits.
+  log$sentinels <- sum(df$stage_m %in% SENTINELS, na.rm = TRUE)
+  df$stage_m[df$stage_m %in% SENTINELS] <- NA
+
+  scale <- detect_unit_scale(df$stage_m)
+  log$unit_scale <- scale
+  df$stage_m <- df$stage_m * scale
+
+  out_of_range <- !is.na(df$stage_m) &
+    (df$stage_m < STAGE_MIN_M | df$stage_m > STAGE_MAX_M)
+  log$out_of_range <- sum(out_of_range)
+  df$stage_m[out_of_range] <- NA
+
+  # Spikes: compare each reading with a rolling median of its neighbours so
+  # that real floods, which rise smoothly, survive.
+  roll <- stats::filter(ifelse(is.na(df$stage_m), 0, df$stage_m),
+                        rep(1 / 5, 5), sides = 2)
+  resid <- df$stage_m - as.numeric(roll)
+  spike <- !is.na(resid) & abs(robust_z(resid)) > SPIKE_Z
+  log$spikes <- sum(spike)
+  df$stage_m[spike] <- NA
+
+  # Regular hourly grid, so gaps become explicit rows.
+  grid <- tibble(time = seq(min(df$time), max(df$time), by = "1 hour"))
+  df <- grid %>% left_join(df, by = "time")
+  log$gaps_before <- sum(is.na(df$stage_m))
+
+  df <- fill_short_gaps(df, max_gap)
+  log$imputed <- sum(df$imputed)
+  log$missing_after <- sum(is.na(df$stage_m))
+  log$rows_out <- nrow(df)
+
+  df$station <- station
+  list(data = df, log = as_tibble(log))
+}
+
+# ---- command line ----------------------------------------------------------
+
+parse_cli <- function(args) {
+  if (length(args) < 2) {
+    stop("usage: Rscript clean_stream_gauges.R <raw dir> <out dir> [--max-gap N]",
+         call. = FALSE)
+  }
+  max_gap <- DEFAULT_GAP_H
+  idx <- match("--max-gap", args)
+  if (!is.na(idx)) {
+    max_gap <- as.integer(args[idx + 1])
+    if (is.na(max_gap) || max_gap < 0) stop("--max-gap needs a whole number >= 0")
+  }
+  list(raw = args[1], out = args[2], max_gap = max_gap)
+}
+
+main <- function() {
+  cfg <- parse_cli(commandArgs(trailingOnly = TRUE))
+  files <- list.files(cfg$raw, pattern = "\\.csv$", full.names = TRUE)
+  if (length(files) == 0) stop("no CSV files found in ", cfg$raw)
+  dir.create(cfg$out, showWarnings = FALSE, recursive = TRUE)
+
+  results <- map(files, function(f) {
+    tryCatch(
+      clean_station(f, cfg$max_gap),
+      error = function(e) {
+        message("FAILED ", basename(f), ": ", conditionMessage(e))
+        NULL
+      }
+    )
+  })
+  results <- compact(results)
+
+  walk(results, function(r) {
+    name <- unique(r$data$station)
+    write_csv(r$data, file.path(cfg$out, paste0(name, "_clean.csv")))
+  })
+
+  summary <- bind_rows(map(results, "log")) %>%
+    mutate(pct_missing = round(100 * missing_after / rows_out, 2)) %>%
+    arrange(desc(pct_missing))
+  write_csv(summary, file.path(cfg$out, "qc_summary.csv"))
+
+  worst <- head(summary, 3)
+  message(sprintf("cleaned %d of %d stations", length(results), length(files)))
+  message("highest residual missingness: ",
+          paste0(worst$station, " (", worst$pct_missing, "%)", collapse = ", "))
+  invisible(summary)
+}
+
+if (sys.nframe() == 0) main()

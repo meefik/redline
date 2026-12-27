@@ -1,0 +1,141 @@
+# Release Notes: Pantry Pal 4.2 "Saffron"
+
+*Pantry Pal helps households track what is in the cupboard, plan meals around it and cut down on waste. This release is available on iOS 16+, Android 10+ and the web app. Rollout is staged over about a week, so if you do not see the update yet, give it a day or two.*
+
+## What's new
+
+### Shared pantries
+
+Until now a pantry belonged to one person. In 4.2 you can **share a pantry with up to eight people**, which finally makes the app useful for flatmates, couples and the kind of family where nobody remembers who bought the milk.
+
+- Invite people by link or by scanning a code on their phone.
+- Everyone sees the same stock in real time, with a small avatar showing who added or used up an item.
+- Each member can have one of three roles: **Owner**, **Editor** or **Viewer**. Viewers can see the shopping list but not change it, which is handy for the grandparent who only wants to check what to bring.
+- When two people change the same item at nearly the same moment, the most recent change wins and the other person sees a gentle notice instead of a silent overwrite.
+
+### Use-it-up suggestions
+
+The home screen now has a **Use it up** card. It looks at items nearing their best-before date and suggests recipes from your saved collection that use at least two of them. A quiet setting under *Preferences > Suggestions* lets you choose how aggressive it is:
+
+| Setting | Looks ahead | Typical result |
+|---|---|---|
+| Relaxed | 7 days | One or two ideas a week |
+| Balanced (default) | 4 days | A new idea most evenings |
+| Urgent | 2 days | Only things about to turn |
+
+### Barcode scanner, rewritten
+
+We rebuilt the scanner from scratch. It is faster at finding barcodes in poor light, and it now recognises **EAN-8, EAN-13, UPC-A and UPC-E** as well as the QR codes used by some bulk stores. In our tests across 1,200 real products, first-scan success went from 81 percent to 96 percent. If a product is unknown, you will see a quick form with the name pre-filled from the closest match, so adding a new tin of chickpeas takes about five seconds.
+
+### Quantities that make sense
+
+Quantities now understand units. Type "2 tins" or "500 g" or "a dozen" and Pantry Pal will parse it. When a recipe needs 300 g of flour and you have 1 kg, the app subtracts correctly and shows 700 g remaining.
+
+## Improvements
+
+- The shopping list can be **sorted by aisle**. The order is learned from where you tick things off, so it adapts to the layout of your own shop.
+- Added a **dark theme** that follows your device setting, with a manual override.
+- Recipes can be **scaled** to a number of servings, and fractions are shown the way a cook would write them, such as 1 1/2 rather than 1.5.
+- Search now ignores accents, so "creme fraiche" finds "crème fraîche".
+- The expiry calendar highlights the current week and is easier to read in bright sunlight.
+- Larger text sizes no longer clip the item names on smaller phones.
+- Exporting your pantry to CSV now includes the best-before date and location columns.
+
+## Bug fixes
+
+- Fixed a crash that could occur when deleting a pantry that still had pending invitations. (PP-1841)
+- Fixed duplicated items appearing after restoring a backup on a new device. (PP-1779)
+- Fixed the shopping list losing its sort order after the app was closed in the background. (PP-1802)
+- Fixed notifications about expiring food arriving at 3 a.m. for people who had travelled across time zones. Reminders now follow the time zone where your phone currently is. (PP-1764)
+- Fixed the "Add to list" button being hidden behind the keyboard on some Android devices. (PP-1823)
+- Fixed an issue where the recipe photo would stay blurry until the screen was scrolled. (PP-1810)
+- Corrected the unit conversion between US cups and millilitres, which was off by about 1.5 percent. (PP-1795)
+
+## Known issues
+
+- On iPad in split view, the share sheet may open behind the pantry list. Closing and reopening the sheet fixes it. We are working on a proper fix for 4.2.1.
+- Barcode scanning may fail on very curved packaging such as some tubes. Typing the code by hand works.
+- Syncing a very large pantry (more than 3,000 items) on a slow connection can take a minute on first launch.
+
+## Changes you might notice
+
+> Heads-up: the **Freezer** location now uses a default expiry of three months for items without a date, instead of six. We changed this after feedback from food-safety guidance. Existing items keep their dates.
+
+- The old "Quick add" floating button has moved to the bottom bar, where the scanner icon now lives.
+- "Archive" is now called "Finished", because that is what most people called it in our surveys.
+
+## Privacy and data
+
+Shared pantries store the list of members and their roles on our servers so that devices can sync. Item names, quantities and notes are encrypted on your device before upload; we cannot read them. You can leave a shared pantry at any time, and a copy of its current contents stays on your own device. Deleting your account removes your personal data within thirty days.
+
+## For developers and power users
+
+The web app has gained a small read-only API for your own data. A request looks like this:
+
+```bash
+curl -H "Authorization: Bearer $PANTRY_TOKEN" \
+  "https://api.pantrypal.example/v1/pantries/home/items?expiring_within=3d"
+```
+
+and returns JSON such as:
+
+```json
+{
+  "items": [
+    { "name": "natural yoghurt", "quantity": 1, "unit": "tub", "best_before": "2026-03-04" },
+    { "name": "spinach", "quantity": 200, "unit": "g", "best_before": "2026-03-03" }
+  ],
+  "next_page": null
+}
+```
+
+Tokens are generated under *Settings > Integrations* and can be revoked at any time. The API is rate limited to 60 requests per minute.
+
+## Upgrade notes
+
+1. Update the app from your store, or reload the web app.
+2. On first launch, the app migrates your pantry to the new format. This takes a few seconds and needs no action.
+3. If you used the beta, sign out and back in once so shared pantries appear correctly.
+4. Older devices on Android 9 or below remain on 4.1.x and continue to receive security fixes until the end of the year.
+
+## Thank you
+
+This release owes a lot to the 640 people in the beta group. Special thanks to the testers who sent us photographs of their messy cupboards, which taught us more about unit parsing than any spec ever did.
+
+Questions or feedback? Use *Help > Send feedback* in the app, or reply to the release announcement in the community forum.
+
+*Next up: meal planning for the week, with automatic shopping lists, and a Pantry Pal widget for the home screen.*
+
+## Appendix: Release checklist used for 4.2
+
+- [x] Release branch cut and version bumped in both apps
+- [x] Translations frozen and checked in 11 languages
+- [x] Migration tested on 40 real exported pantries, the largest holding 4,112 items
+- [x] Accessibility pass with screen readers on both platforms
+- [x] Staged rollout configured at 5, 25, 50 and 100 percent
+- [ ] Support articles for shared pantries published
+- [ ] Community forum thread pinned
+
+| Stage | Share of users | Gate to continue |
+|---|---|---|
+| 1 | 5 percent | Crash-free sessions above 99.5 percent |
+| 2 | 25 percent | No new high-severity reports for 24 hours |
+| 3 | 50 percent | Sync error rate below 0.2 percent |
+| 4 | 100 percent | Product sign-off |
+
+## Frequently asked questions
+
+**Will my existing pantry be shared automatically?**
+No. Nothing is shared until you create an invitation. Existing pantries remain private to you.
+
+**Can a Viewer see item notes?**
+Yes, Viewers can read everything in the pantry but cannot add, edit or delete anything.
+
+**How do I leave a shared pantry?**
+Open the pantry, choose *Members*, then *Leave pantry*. A local copy of the contents is kept on your device.
+
+**Why did the scanner pick the wrong product?**
+Some stores reuse barcodes on own-brand lines. Tap *Not right?* on the result and choose the correct item; the app remembers your choice for next time.
+
+**Does the update cost anything?**
+No. Shared pantries are free for up to three members; larger groups need the Household plan, billed monthly or yearly.

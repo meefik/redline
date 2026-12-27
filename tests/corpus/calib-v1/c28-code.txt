@@ -1,0 +1,242 @@
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TupleSections #-}
+
+-- | Nonogram solver.
+--
+-- A nonogram (also called a picross) is a grid puzzle: each row and column
+-- carries a list of run lengths, and the solver must fill cells so that the
+-- filled cells form exactly those runs, in order, separated by at least one
+-- blank. This module solves puzzles by line-by-line constraint propagation
+-- and falls back to depth-first guessing when propagation stalls.
+--
+-- The core idea: for one line, enumerate every arrangement consistent with the
+-- clues and the cells already known; any cell that is filled (or blank) in
+-- every arrangement is certain.
+module Nonogram
+  ( Cell (..)
+  , Clues (..)
+  , Grid
+  , parsePuzzle
+  , solve
+  , render
+  , lineCandidates
+  ) where
+
+import Data.Char (isDigit, isSpace)
+import Data.List (foldl', intercalate, transpose)
+import Data.Maybe (fromMaybe, mapMaybe)
+import qualified Data.Map.Strict as Map
+
+-- | The state of one square. 'Unknown' is what we start with.
+data Cell = Unknown | Filled | Blank
+  deriving (Eq, Show)
+
+type Grid = [[Cell]]
+
+data Clues = Clues
+  { rowClues :: [[Int]]
+  , colClues :: [[Int]]
+  }
+  deriving (Show)
+
+-- ---------------------------------------------------------------------------
+-- Parsing
+-- ---------------------------------------------------------------------------
+
+-- | Parse a puzzle from text. Format: a line "rows", then one clue line per
+-- row, a line "cols", then one clue line per column. Clues are space-separated
+-- integers; an empty line means the line is entirely blank ('0' is accepted
+-- too). Blank lines before section headers are ignored.
+--
+-- >>> fmap rowClues (parsePuzzle "rows\n1 1\n3\ncols\n1\n2\n1\n")
+-- Right [[1,1],[3]]
+parsePuzzle :: String -> Either String Clues
+parsePuzzle txt =
+  case break isCols (map trim (lines txt)) of
+    (hdr : rs, _ : cs)
+      | hdr == "rows" -> Right (Clues (map clue rs) (map clue (dropTrailing cs)))
+    _ -> Left "expected 'rows' section followed by 'cols' section"
+  where
+    isCols = (== "cols")
+    trim = f . f where f = reverse . dropWhile isSpace
+    clue s = case mapMaybe readInt (words s) of
+      [0] -> []
+      ns -> ns
+    readInt w
+      | all isDigit w, not (null w) = Just (read w)
+      | otherwise = Nothing
+    dropTrailing = reverse . dropWhile null . reverse
+
+-- ---------------------------------------------------------------------------
+-- Single line reasoning
+-- ---------------------------------------------------------------------------
+
+-- | Every way to lay out runs of the given lengths in a line of given width,
+-- consistent with the partially known cells. The result is a list of fully
+-- decided lines. This is exponential in the worst case, but real puzzles up
+-- to about 30x30 stay fast because known cells prune early.
+lineCandidates :: [Int] -> [Cell] -> [[Cell]]
+lineCandidates clue known = go clue known
+  where
+    -- go: runs remaining -> cells remaining -> candidate suffixes
+    go [] cells
+      | all canBeBlank cells = [map (const Blank) cells]
+      | otherwise = []
+    go (r : rs) cells
+      | minNeeded (r : rs) > length cells = []
+      | otherwise = startHere ++ skipOne
+      where
+        -- Option A: place the run immediately at the head of the cells.
+        startHere =
+          case splitAt r cells of
+            (run, rest)
+              | length run == r
+              , all canBeFilled run ->
+                  case rest of
+                    [] | null rs -> [replicate r Filled]
+                       | otherwise -> []
+                    (c : rest')
+                      | canBeBlank c ->
+                          map ((replicate r Filled ++ [Blank]) ++) (go rs rest')
+                      | otherwise -> []
+            _ -> []
+        -- Option B: leave the first cell blank and slide the run along.
+        skipOne =
+          case cells of
+            (c : rest) | canBeBlank c -> map (Blank :) (go (r : rs) rest)
+            _ -> []
+
+    canBeFilled c = c /= Blank
+    canBeBlank c = c /= Filled
+
+    -- Minimum width taken by a list of runs, including mandatory gaps.
+    minNeeded runs = sum runs + max 0 (length runs - 1)
+
+-- | Tighten a line: keep only the cells on which all candidates agree.
+-- Returns Nothing when no arrangement fits (the puzzle is contradictory).
+refineLine :: [Int] -> [Cell] -> Maybe [Cell]
+refineLine clue known =
+  case lineCandidates clue known of
+    [] -> Nothing
+    (c : cs) -> Just (foldl' merge c cs)
+  where
+    merge = zipWith (\a b -> if a == b then a else Unknown)
+
+-- ---------------------------------------------------------------------------
+-- Whole-grid propagation
+-- ---------------------------------------------------------------------------
+
+-- | Apply 'refineLine' to every row and column until nothing changes.
+propagate :: Clues -> Grid -> Maybe Grid
+propagate clues = loop
+  where
+    loop g = do
+      g1 <- sweep (rowClues clues) g
+      g2 <- fmap transpose (sweep (colClues clues) (transpose g1))
+      if g2 == g then Just g2 else loop g2
+
+    sweep cs g = sequence (zipWith refineLine cs g)
+
+-- | Cells still unknown, as (row, column) coordinates.
+unknownCells :: Grid -> [(Int, Int)]
+unknownCells g =
+  [ (r, c)
+  | (r, row) <- zip [0 ..] g
+  , (c, cell) <- zip [0 ..] row
+  , cell == Unknown
+  ]
+
+setCell :: (Int, Int) -> Cell -> Grid -> Grid
+setCell (r, c) v g =
+  [ [ if (i, j) == (r, c) then v else x | (j, x) <- zip [0 ..] row ]
+  | (i, row) <- zip [0 ..] g
+  ]
+
+-- | Solve a puzzle, returning every solution found (usually one). A puzzle
+-- with several solutions is ambiguous, which puzzle authors usually avoid.
+solve :: Clues -> [Grid]
+solve clues = search start
+  where
+    h = length (rowClues clues)
+    w = length (colClues clues)
+    start = replicate h (replicate w Unknown)
+
+    search g =
+      case propagate clues g of
+        Nothing -> []
+        Just g' ->
+          case unknownCells g' of
+            [] -> [g']
+            (cell : _) ->
+              -- Guess filled first, then blank; propagation prunes bad guesses
+              -- quickly because it detects contradictions on both axes.
+              search (setCell cell Filled g') ++ search (setCell cell Blank g')
+
+-- ---------------------------------------------------------------------------
+-- Output
+-- ---------------------------------------------------------------------------
+
+-- | Draw a grid with block characters, one row per line.
+render :: Grid -> String
+render = intercalate "\n" . map (concatMap glyph)
+  where
+    glyph = \case
+      Filled -> "##"
+      Blank -> ".."
+      Unknown -> "??"
+
+-- | Count how many cells of each kind a grid contains. Handy for tests.
+census :: Grid -> Map.Map String Int
+census = foldl' bump Map.empty . concat
+  where
+    bump m cell = Map.insertWith (+) (name cell) 1 m
+    name = \case
+      Filled -> "filled"
+      Blank -> "blank"
+      Unknown -> "unknown"
+
+-- ---------------------------------------------------------------------------
+-- Demo
+-- ---------------------------------------------------------------------------
+
+-- | A 5x5 puzzle that draws a small house.
+housePuzzle :: String
+housePuzzle =
+  unlines
+    [ "rows"
+    , "1"
+    , "3"
+    , "5"
+    , "1 1 1"
+    , "5"
+    , "cols"
+    , "2"
+    , "4"
+    , "1 3"
+    , "4"
+    , "2"
+    ]
+
+main :: IO ()
+main =
+  case parsePuzzle housePuzzle of
+    Left err -> putStrLn ("parse error: " ++ err)
+    Right clues ->
+      case solve clues of
+        [] -> putStrLn "no solution"
+        [g] -> do
+          putStrLn (render g)
+          print (Map.toList (census g))
+        gs -> do
+          putStrLn (show (length gs) ++ " solutions; first one:")
+          putStrLn (render (head gs))
+          where _ = fromMaybe
+
+-- | Total number of filled cells demanded by a list of clues. If the row total
+-- differs from the column total the puzzle is impossible, which is a cheap
+-- sanity check worth running before any search starts.
+clueTotal :: [[Int]] -> Int
+clueTotal = sum . map sum
+
+consistent :: Clues -> Bool
+consistent c = clueTotal (rowClues c) == clueTotal (colClues c)

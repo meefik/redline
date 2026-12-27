@@ -1,0 +1,203 @@
+# =============================================================================
+# Dockerfile (multi-stage) for "ledgerling", a small Go service that reconciles
+# bank statements against an internal ledger. A docker-compose file for local
+# development follows after the marker line; split them into two files:
+#   Dockerfile
+#   compose.yaml
+# =============================================================================
+
+# syntax=docker/dockerfile:1.7
+
+ARG GO_VERSION=1.23
+ARG ALPINE_VERSION=3.20
+
+# -----------------------------------------------------------------------------
+# Stage 1: module cache. Isolating "go mod download" means a source-only change
+# does not invalidate the downloaded dependencies layer.
+# -----------------------------------------------------------------------------
+FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS deps
+WORKDIR /src
+RUN apk add --no-cache git ca-certificates tzdata
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download && go mod verify
+
+# -----------------------------------------------------------------------------
+# Stage 2: build. CGO is off so the binary is static and runs on a scratch image.
+# Version information is stamped in through linker flags.
+# -----------------------------------------------------------------------------
+FROM deps AS build
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILD_DATE=unknown
+ENV CGO_ENABLED=0 GOOS=linux GOFLAGS=-trimpath
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build \
+      -ldflags "-s -w \
+        -X main.version=${VERSION} \
+        -X main.commit=${COMMIT} \
+        -X main.buildDate=${BUILD_DATE}" \
+      -o /out/ledgerling ./cmd/ledgerling \
+ && go build -o /out/ledgerling-migrate ./cmd/migrate
+
+# -----------------------------------------------------------------------------
+# Stage 3: test target, selected with "docker build --target test .". It is not
+# part of the default image, so production builds never pay for it.
+# -----------------------------------------------------------------------------
+FROM deps AS test
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go vet ./... && go test -race -count=1 ./...
+
+# -----------------------------------------------------------------------------
+# Stage 4: runtime. Distroless-style: a non-root user, certificates and
+# timezone data copied from the build stage, and nothing else.
+# -----------------------------------------------------------------------------
+FROM scratch AS runtime
+COPY --from=deps /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=deps /usr/share/zoneinfo /usr/share/zoneinfo
+COPY --from=build /out/ledgerling /usr/local/bin/ledgerling
+COPY --from=build /out/ledgerling-migrate /usr/local/bin/ledgerling-migrate
+COPY migrations /migrations
+
+# Numeric ids because scratch has no /etc/passwd to resolve names against.
+USER 10001:10001
+
+ENV LEDGERLING_LISTEN=:8080 \
+    LEDGERLING_LOG_FORMAT=json \
+    TZ=UTC
+
+EXPOSE 8080
+# HEALTHCHECK needs a binary in the image; our own binary has a subcommand.
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
+  CMD ["/usr/local/bin/ledgerling", "healthcheck"]
+
+LABEL org.opencontainers.image.title="ledgerling" \
+      org.opencontainers.image.description="Statement reconciliation service" \
+      org.opencontainers.image.source="https://git.example.test/finance/ledgerling"
+
+ENTRYPOINT ["/usr/local/bin/ledgerling"]
+CMD ["serve"]
+
+# =============================================================================
+# ---- compose.yaml (development stack) ----
+# =============================================================================
+
+name: ledgerling-dev
+
+x-common-env: &common-env
+  LEDGERLING_LOG_LEVEL: debug
+  LEDGERLING_DB_DSN: postgres://ledger:ledger-dev-pw@db:5432/ledger?sslmode=disable
+  LEDGERLING_REDIS_ADDR: cache:6379
+
+services:
+  api:
+    build:
+      context: .
+      target: runtime
+      args:
+        VERSION: dev-${USER:-local}
+    image: ledgerling:dev
+    environment:
+      <<: *common-env
+      LEDGERLING_IMPORT_DIR: /imports
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./testdata/statements:/imports:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [backend, frontend]
+
+  migrate:
+    image: ledgerling:dev
+    entrypoint: ["/usr/local/bin/ledgerling-migrate"]
+    command: ["up", "--dir", "/migrations"]
+    environment: *common-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks: [backend]
+
+  worker:
+    image: ledgerling:dev
+    command: ["worker", "--concurrency", "4"]
+    environment:
+      <<: *common-env
+      LEDGERLING_WORKER_QUEUE: reconcile
+    depends_on:
+      - api
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    networks: [backend]
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ledger-dev-pw
+      POSTGRES_DB: ledger
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/db-init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledger -d ledger"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [backend]
+
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb"]
+    networks: [backend]
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    profiles: ["tools"]
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks: [frontend]
+
+  adminer:
+    image: adminer:4
+    profiles: ["tools"]
+    ports:
+      - "127.0.0.1:8081:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    depends_on: [db]
+    networks: [backend, frontend]
+
+volumes:
+  pgdata:
+    name: ledgerling-pgdata
+
+networks:
+  backend:
+    internal: true
+  frontend: {}
+
+# Usage notes
+#   docker compose up --build                 start the core stack
+#   docker compose --profile tools up         add mailhog and adminer
+#   docker compose run --rm migrate down 1    roll back one migration
+#   docker build --target test .              run vet and tests in CI

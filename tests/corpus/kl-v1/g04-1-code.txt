@@ -1,0 +1,405 @@
+-- Hindley-Milner type inference for a tiny ML-like language, with a
+-- hand-rolled parser-combinator front end and a self-checking main.
+--
+-- Single file, base and containers only:  ghc -O1 Infer.hs && ./Infer
+module Main (main) where
+
+import Control.Applicative (Alternative (..), optional)
+import Control.Monad (ap, liftM)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+import Data.List (isInfixOf, nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import System.Exit (exitFailure, exitSuccess)
+
+-- Abstract syntax and types
+
+data Expr
+  = EVar String
+  | EInt Integer
+  | EBool Bool
+  | ELam String Expr
+  | EApp Expr Expr
+  | ELet String Expr Expr
+  | EIf Expr Expr Expr
+  deriving (Eq, Show)
+
+data Type
+  = TVar String
+  | TCon String
+  | TFun Type Type
+  | TList Type
+  | TPair Type Type
+  deriving (Eq, Ord, Show)
+
+data Scheme = Forall [String] Type deriving (Show)
+
+type Subst = Map.Map String Type
+
+newtype TypeEnv = TypeEnv (Map.Map String Scheme)
+
+-- Parser combinators: a backtracking parser over String
+
+newtype Parser a = Parser {runParser :: String -> Maybe (a, String)}
+
+instance Functor Parser where
+  fmap f (Parser p) = Parser $ \s -> case p s of
+    Nothing -> Nothing
+    Just (a, rest) -> Just (f a, rest)
+
+instance Applicative Parser where
+  pure x = Parser $ \s -> Just (x, s)
+  Parser pf <*> Parser pa = Parser $ \s -> case pf s of
+    Nothing -> Nothing
+    Just (f, rest) -> case pa rest of
+      Nothing -> Nothing
+      Just (a, rest') -> Just (f a, rest')
+
+instance Monad Parser where
+  Parser p >>= f = Parser $ \s -> case p s of
+    Nothing -> Nothing
+    Just (a, rest) -> runParser (f a) rest
+
+instance Alternative Parser where
+  empty = Parser (const Nothing)
+  Parser p <|> Parser q = Parser $ \s -> case p s of
+    Nothing -> q s
+    r -> r
+
+satisfy :: (Char -> Bool) -> Parser Char
+satisfy ok = Parser $ \s -> case s of
+  (c : cs) | ok c -> Just (c, cs)
+  _ -> Nothing
+
+spaces :: Parser ()
+spaces = () <$ many (satisfy isSpace)
+
+token :: Parser a -> Parser a
+token p = p <* spaces
+
+symbol :: String -> Parser String
+symbol str = token (traverse (satisfy . (==)) str)
+
+keywords :: [String]
+keywords = ["let", "in", "if", "then", "else", "true", "false"]
+
+word :: Parser String
+word = (:) <$> satisfy isAlpha <*> many (satisfy (\c -> isAlphaNum c || c == '_' || c == '\''))
+
+identifier :: Parser String
+identifier = token $ do
+  name <- word
+  if name `elem` keywords then empty else pure name
+
+-- A keyword must be a whole word, so that "letter" is not read as "let" "ter".
+keyword :: String -> Parser ()
+keyword w = token $ do
+  name <- word
+  if name == w then pure () else empty
+
+chainl1 :: Parser a -> Parser (a -> a -> a) -> Parser a
+chainl1 p op = p >>= rest
+  where
+    rest a = (do f <- op; b <- p; rest (f a b)) <|> pure a
+
+binop :: String -> Expr -> Expr -> Expr
+binop name a b = EApp (EApp (EVar name) a) b
+
+expr :: Parser Expr
+expr = lambda <|> letE <|> ifE <|> cmp
+
+lambda :: Parser Expr
+lambda = do
+  _ <- symbol "\\"
+  xs <- some identifier
+  _ <- symbol "->"
+  body <- expr
+  pure (foldr ELam body xs)
+
+-- "let f x y = e1 in e2" is sugar for a let-bound lambda.
+letE :: Parser Expr
+letE = do
+  keyword "let"
+  name <- identifier
+  params <- many identifier
+  _ <- symbol "="
+  rhs <- expr
+  keyword "in"
+  body <- expr
+  pure (ELet name (foldr ELam rhs params) body)
+
+ifE :: Parser Expr
+ifE = do
+  keyword "if"
+  c <- expr
+  keyword "then"
+  t <- expr
+  keyword "else"
+  EIf c t <$> expr
+
+cmp :: Parser Expr
+cmp = do
+  a <- arith
+  rest <- optional (symbol "==" *> arith)
+  pure (maybe a (binop "==" a) rest)
+
+arith :: Parser Expr
+arith = chainl1 term (binop "+" <$ symbol "+" <|> binop "-" <$ symbol "-")
+
+term :: Parser Expr
+term = chainl1 app (binop "*" <$ symbol "*")
+
+app :: Parser Expr
+app = foldl EApp <$> atom <*> many atom
+
+atom :: Parser Expr
+atom =
+  (EInt . read <$> token (some (satisfy isDigit)))
+    <|> (EBool True <$ keyword "true")
+    <|> (EBool False <$ keyword "false")
+    <|> (EVar <$> identifier)
+    <|> (EVar "nil" <$ (symbol "[" *> symbol "]"))
+    <|> parens
+
+parens :: Parser Expr
+parens = do
+  _ <- symbol "("
+  a <- expr
+  second <- optional (symbol "," *> expr)
+  _ <- symbol ")"
+  pure (maybe a (binop "pair" a) second)
+
+parseExpr :: String -> Either String Expr
+parseExpr src = case runParser (spaces *> expr) src of
+  Just (e, "") -> Right e
+  Just (_, rest) -> Left ("unconsumed input near: " ++ take 12 rest)
+  Nothing -> Left "syntax error"
+
+-- Substitutions
+
+class Types a where
+  ftv :: a -> Set.Set String
+  apply :: Subst -> a -> a
+
+instance Types Type where
+  ftv (TVar a) = Set.singleton a
+  ftv (TCon _) = Set.empty
+  ftv (TFun a b) = ftv a `Set.union` ftv b
+  ftv (TList a) = ftv a
+  ftv (TPair a b) = ftv a `Set.union` ftv b
+
+  apply s t@(TVar a) = Map.findWithDefault t a s
+  apply _ t@(TCon _) = t
+  apply s (TFun a b) = TFun (apply s a) (apply s b)
+  apply s (TList a) = TList (apply s a)
+  apply s (TPair a b) = TPair (apply s a) (apply s b)
+
+instance Types Scheme where
+  ftv (Forall vs t) = ftv t `Set.difference` Set.fromList vs
+  apply s (Forall vs t) = Forall vs (apply (foldr Map.delete s vs) t)
+
+instance Types TypeEnv where
+  ftv (TypeEnv m) = foldr (Set.union . ftv) Set.empty (Map.elems m)
+  apply s (TypeEnv m) = TypeEnv (Map.map (apply s) m)
+
+compose :: Subst -> Subst -> Subst
+compose s1 s2 = Map.map (apply s1) s2 `Map.union` s1
+
+extend :: String -> Scheme -> TypeEnv -> TypeEnv
+extend x sc (TypeEnv m) = TypeEnv (Map.insert x sc m)
+
+-- The inference monad: a counter for fresh variables, errors as Left
+
+newtype Infer a = Infer {runInfer :: Int -> Either String (a, Int)}
+
+instance Functor Infer where fmap = liftM
+
+instance Applicative Infer where
+  pure x = Infer $ \n -> Right (x, n)
+  (<*>) = ap
+
+instance Monad Infer where
+  Infer m >>= f = Infer $ \n -> case m n of
+    Left err -> Left err
+    Right (a, n') -> runInfer (f a) n'
+
+throwE :: String -> Infer a
+throwE msg = Infer $ \_ -> Left msg
+
+fresh :: Infer Type
+fresh = Infer $ \n -> Right (TVar ("t" ++ show n), n + 1)
+
+-- Unification, generalisation, instantiation
+
+unify :: Type -> Type -> Infer Subst
+unify (TFun a b) (TFun c d) = unifyPair a b c d
+unify (TPair a b) (TPair c d) = unifyPair a b c d
+unify (TList a) (TList b) = unify a b
+unify (TVar a) t = bind a t
+unify t (TVar a) = bind a t
+unify (TCon a) (TCon b) | a == b = pure Map.empty
+unify t1 t2 = throwE ("cannot unify " ++ pretty t1 ++ " with " ++ pretty t2)
+
+unifyPair :: Type -> Type -> Type -> Type -> Infer Subst
+unifyPair a b c d = do
+  s1 <- unify a c
+  s2 <- unify (apply s1 b) (apply s1 d)
+  pure (s2 `compose` s1)
+
+bind :: String -> Type -> Infer Subst
+bind a t
+  | t == TVar a = pure Map.empty
+  | a `Set.member` ftv t = throwE ("occurs check: " ++ a ++ " in " ++ pretty t)
+  | otherwise = pure (Map.singleton a t)
+
+instantiate :: Scheme -> Infer Type
+instantiate (Forall vs t) = do
+  fs <- mapM (const fresh) vs
+  pure (apply (Map.fromList (zip vs fs)) t)
+
+generalize :: TypeEnv -> Type -> Scheme
+generalize env t = Forall (Set.toList (ftv t `Set.difference` ftv env)) t
+
+-- Algorithm W
+
+infer :: TypeEnv -> Expr -> Infer (Subst, Type)
+infer (TypeEnv env) (EVar x) = case Map.lookup x env of
+  Nothing -> throwE ("unbound variable: " ++ x)
+  Just sc -> do
+    t <- instantiate sc
+    pure (Map.empty, t)
+infer _ (EInt _) = pure (Map.empty, TCon "Int")
+infer _ (EBool _) = pure (Map.empty, TCon "Bool")
+infer env (ELam x body) = do
+  tv <- fresh
+  (s1, t1) <- infer (extend x (Forall [] tv) env) body
+  pure (s1, TFun (apply s1 tv) t1)
+infer env (EApp f a) = do
+  tv <- fresh
+  (s1, t1) <- infer env f
+  (s2, t2) <- infer (apply s1 env) a
+  s3 <- unify (apply s2 t1) (TFun t2 tv)
+  pure (s3 `compose` s2 `compose` s1, apply s3 tv)
+infer env (ELet x e1 e2) = do
+  (s1, t1) <- infer env e1
+  let env1 = apply s1 env
+  (s2, t2) <- infer (extend x (generalize env1 t1) env1) e2
+  pure (s2 `compose` s1, t2)
+infer env (EIf c t e) = do
+  (s1, tc) <- infer env c
+  s2 <- unify tc (TCon "Bool")
+  let s12 = s2 `compose` s1
+  (s3, tt) <- infer (apply s12 env) t
+  let s123 = s3 `compose` s12
+  (s4, te) <- infer (apply s123 env) e
+  s5 <- unify (apply s4 tt) te
+  let s = s5 `compose` s4 `compose` s123
+  pure (s, apply s5 te)
+
+builtins :: TypeEnv
+builtins =
+  TypeEnv . Map.fromList $
+    [ ("+", Forall [] (int ~> int ~> int)),
+      ("-", Forall [] (int ~> int ~> int)),
+      ("*", Forall [] (int ~> int ~> int)),
+      ("==", Forall ["a"] (a ~> a ~> bool)),
+      ("pair", Forall ["a", "b"] (a ~> b ~> TPair a b)),
+      ("fst", Forall ["a", "b"] (TPair a b ~> a)),
+      ("snd", Forall ["a", "b"] (TPair a b ~> b)),
+      ("nil", Forall ["a"] (TList a)),
+      ("cons", Forall ["a"] (a ~> TList a ~> TList a)),
+      ("tail", Forall ["a"] (TList a ~> TList a)),
+      ("null", Forall ["a"] (TList a ~> bool)),
+      ("fix", Forall ["a"] ((a ~> a) ~> a))
+    ]
+  where
+    int = TCon "Int"
+    bool = TCon "Bool"
+    a = TVar "a"
+    b = TVar "b"
+    infixr 5 ~>
+    (~>) = TFun
+
+normalize :: Scheme -> Scheme
+normalize (Forall _ t) = Forall (map snd renaming) (apply sub t)
+  where
+    renaming = zip (nub (varsInOrder t)) letters
+    sub = Map.fromList [(old, TVar new) | (old, new) <- renaming]
+    letters = map (: []) ['a' .. 'z'] ++ [c : show n | n <- [1 :: Int ..], c <- ['a' .. 'z']]
+
+varsInOrder :: Type -> [String]
+varsInOrder (TVar a) = [a]
+varsInOrder (TCon _) = []
+varsInOrder (TFun a b) = varsInOrder a ++ varsInOrder b
+varsInOrder (TList a) = varsInOrder a
+varsInOrder (TPair a b) = varsInOrder a ++ varsInOrder b
+
+inferType :: Expr -> Either String Scheme
+inferType e = case runInfer (infer builtins e) 0 of
+  Left err -> Left err
+  Right ((s, t), _) -> Right (normalize (generalize (TypeEnv Map.empty) (apply s t)))
+
+pretty :: Type -> String
+pretty = go (0 :: Int)
+  where
+    go _ (TVar a) = a
+    go _ (TCon c) = c
+    go p (TFun a b) = paren (p > 0) (go 1 a ++ " -> " ++ go 0 b)
+    go _ (TList a) = "[" ++ go 0 a ++ "]"
+    go _ (TPair a b) = "(" ++ go 0 a ++ ", " ++ go 0 b ++ ")"
+    paren True s = "(" ++ s ++ ")"
+    paren False s = s
+
+-- Tests
+
+data Expect = HasType String | Fails String
+
+typeCases :: [(String, Expect)]
+typeCases =
+  [ ("\\x -> x", HasType "a -> a"),
+    ("\\f x -> f (f x)", HasType "(a -> a) -> a -> a"),
+    ("\\f g x -> f (g x)", HasType "(a -> b) -> (c -> a) -> c -> b"),
+    ("let id x = x in pair (id 1) (id true)", HasType "(Int, Bool)"),
+    ("let twice f x = f (f x) in twice (\\n -> n + 1) 5", HasType "Int"),
+    ("fix (\\fact n -> if n == 0 then 1 else n * fact (n - 1))", HasType "Int -> Int"),
+    ("fix (\\len xs -> if null xs then 0 else 1 + len (tail xs))", HasType "[a] -> Int"),
+    ("\\p -> pair (snd p) (fst p)", HasType "(a, b) -> (b, a)"),
+    ("let f x = x in f f", HasType "a -> a"),
+    ("\\x -> x x", Fails "occurs check"),
+    ("if 1 then 2 else 3", Fails "cannot unify Int with Bool"),
+    ("\\x -> y", Fails "unbound variable: y"),
+    ("cons 1 (cons true nil)", Fails "cannot unify"),
+    ("\\f -> pair (f 1) (f true)", Fails "cannot unify Int with Bool")
+  ]
+
+parseCases :: [(String, Expr)]
+parseCases =
+  [ ("1 + 2 * 3", binop "+" (EInt 1) (binop "*" (EInt 2) (EInt 3))),
+    ("\\x y -> x", ELam "x" (ELam "y" (EVar "x"))),
+    ("letter", EVar "letter")
+  ]
+
+report :: Bool -> String -> String -> IO Bool
+report ok src what = do
+  putStrLn ((if ok then "ok   " else "FAIL ") ++ src ++ "  ::  " ++ what)
+  pure ok
+
+runTypeCase :: (String, Expect) -> IO Bool
+runTypeCase (src, expect) = case (expect, outcome) of
+  (HasType want, Right (Forall _ t)) | pretty t == want -> report True src want
+  (Fails frag, Left msg) | frag `isInfixOf` msg -> report True src ("error: " ++ msg)
+  _ -> report False src (either ("error: " ++) (\(Forall _ t) -> pretty t) outcome)
+  where
+    outcome = parseExpr src >>= inferType
+
+runParseCase :: (String, Expr) -> IO Bool
+runParseCase (src, want) = report (parseExpr src == Right want) src (show want)
+
+main :: IO ()
+main = do
+  r1 <- mapM runTypeCase typeCases
+  r2 <- mapM runParseCase parseCases
+  let results = r1 ++ r2
+      failures = length (filter not results)
+  putStrLn (show (length results - failures) ++ " passed, " ++ show failures ++ " failed")
+  if failures > 0 then exitFailure else exitSuccess

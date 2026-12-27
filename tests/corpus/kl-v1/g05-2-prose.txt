@@ -1,0 +1,47 @@
+The Warehouse That Wasn't There
+
+On the morning of 9 October 2023, a clerk named Ingeborg Valtonen opened the ledger of the Port of Rijeka bonded store 14 and counted what was on its shelves. She had been asked to do this by an auditor from a Zurich bank, who had come to see about 41,000 tonnes of refined nickel cathode. By her count there were 3,870 tonnes, stacked in six bays, and about a third of those were stencilled with the wrong brand. She wrote the number on a pad and photographed the pad. Within eleven weeks, the firm that owned the receipts for the rest, Kessler-Aubrac Metals, had stopped paying its bills, and 23 banks were asking whether they would ever see $1.74 billion again.
+
+This is an account of how a trading house with 190 employees, an office above a bakery in Zug, and a sales growth rate of 61% a year managed to sell the same metal many times over. It is based on court filings in Zug and Singapore, the administrators' first report, and interviews with eleven former employees, three of whom still fear for their pensions and asked not to be named.
+
+The founder
+
+Osric Kessler, a quiet man who was 52 when the firm failed, began in 1999 as a junior scheduler for a Hamburg shipping broker. He was good at the dull parts: the demurrage clauses, the sequence in which a cargo of zinc concentrate must be discharged to avoid penalties. In 2007 he and a colleague, Bertrand Aubrac, borrowed 400,000 Swiss francs from an uncle of Aubrac's and began to buy and resell cargoes of non-ferrous scrap. The first year they made 310,000 francs. In the third, they made 6.2 million. By 2015 the firm, then employing 60 people, was moving 800,000 tonnes of metal annually, which put it somewhere between a serious regional player and an irritation to the large houses.
+
+Aubrac left in 2016, taking, according to a settlement document that I have seen, 31.5 million francs and a non-disparagement clause. He now runs a vineyard near Sion and did not reply to four messages. Several former colleagues say that his departure removed the only person who said no to Kessler, and the firm's sales of financial instruments rose in the following year from 9% of revenue to 27%.
+
+The mechanism
+
+The structure was simple enough to explain on a napkin, and in at least one case it was. Kessler-Aubrac bought nickel from producers in Russia, Norway and Madagascar, shipped it to storage in the Adriatic, and obtained a warehouse receipt for each lot. It then borrowed against the receipts. A bank would lend 85% of the market value, hold the receipt as collateral, and be repaid when the metal was sold. In normal times the loan lasted ninety days.
+
+The abnormality was that the firm, from at least March 2019, began issuing receipts that were not matched by physical metal. A former operations manager, who I will call Teodor, described how it worked on a Tuesday afternoon in a cafe in Lugano. A real lot of 500 tonnes would arrive, he said, and be financed by Bank A. Before it was sold, a second set of papers, differing in only the lot number and the date, would be generated and given to Bank B. Bank B would lend $7.6 million against it. The money from Bank B would be used to repay Bank A when its ninety days expired, and so on, rotating, with a new bank each time, until the number of banks in the rotation ran short.
+
+By the end of 2022, the administrators say, Kessler-Aubrac had outstanding receipts for 96,200 tonnes of nickel and held, at most, 21,400. The market value of the gap, at the then price of $24,350 a tonne, was about $1.82 billion; they believe about $1.74 billion of it was funded by the banks and the remainder by customers who had prepaid for deliveries.
+
+How nobody noticed
+
+The question every creditor now asks is whether anyone looked. The short answer is that many people looked, at different pieces. The long answer begins with the inspection company, Halden Marine Survey, which was paid 1,150 euros per site visit and visited each warehouse twice a year. Halden's inspectors counted bays, not tonnes. A report on store 14 for April 2022 notes "ten bays occupied, stacking consistent with declared tonnage," and adds a photograph of a forklift. It was later found that eight of the ten bays were occupied by aluminium ingots, a different metal belonging to a different client, whose owner had rented the space under a separate contract and who, understandably, had not been shown the nickel report.
+
+The banks, for their part, had seventeen separate teams who handled the loans, and none of them saw the total. Nilufar Akhmedova, a former credit officer at a mid-sized lender in Vienna, told me that her bank had $85 million outstanding to Kessler-Aubrac and believed it was the firm's only financier. "We had a limit of $100 million, and they were at 85. I thought that was prudent of them," she said. In fact at that date the firm was drawing on 29 lenders.
+
+The auditors were Tallis & Weir, a firm of 340 partners, which charged 1.9 million francs for the 2022 audit. They sampled 38 receipts of a total of 1,114, confirmed each with the warehouse operator by email, and received prompt answers. The emails, it turns out, were answered by a Kessler-Aubrac employee, working from a rented desk in the Rijeka port office, who had been given administrator access to the warehouse company's mailbox in return for a payment of 4,000 euros a month. This detail comes from a police interview with the employee, a 34-year-old logistician named Matej Dragović, and is the single thing that former colleagues find hardest to forgive. "He had a daughter in a nursery," one said. "That's not an excuse. But he is the one who is going to be in prison."
+
+The money
+
+Where did it go? About $410 million, the administrators calculate, covered losses on a trading book of nickel futures that Kessler had begun taking in 2020, doubling his position each time the price moved against him, so that by February 2023, when nickel dropped 17% in nine days, the firm held a net long position of 38,000 tonnes with no hedge. The collateral calls on that position came to $118 million over a weekend, and the firm met them by drawing a new loan, secured by the same non-existent metal.
+
+Another $260 million is traced to dividends and loans to Kessler, to a family trust in Liechtenstein, and to the purchase of a 47-metre yacht, the Marguerite, which was bought in 2021 for 31.4 million euros and sold, after seizure, in September 2024 for 17.9 million. A house in Gstaad, a collection of fourteen Swiss watches, and a stake in a Basque football club (3.2%) make up a smaller amount, roughly $48 million. The remainder, which the administrators describe as "operating costs and unidentified outflows," is about $1.0 billion. That figure, a creditor's lawyer told me, "should frighten you more than the yacht."
+
+The collapse
+
+Following Valtonen's count, the Zurich auditor telephoned a lawyer, the lawyer telephoned the bank, and by the afternoon of 11 October a note went round to eight lenders. Between 12 and 30 October, those banks demanded repayment of $640 million. Kessler-Aubrac paid $212 million by selling real nickel, then ran out. On 3 November the firm asked the court in Zug for a moratorium. On 17 November it was granted. On 21 December, after the administrators found the Rijeka count was typical rather than an outlier, they filed for bankruptcy.
+
+The recovery has been small. As of this writing, the estate has collected $226 million, from the sale of the yacht, the remaining real metal (about 17,900 tonnes at a depressed price), and a settlement with the shipping insurer. Creditors who held receipts with a valid physical claim have recovered 31 cents on the dollar. Others, around 70% by number, are expecting less than 9 cents.
+
+Aftermath
+
+Kessler was arrested at Zurich airport on 6 January 2024, as he was boarding a flight to Dubai with a one-way ticket and 140,000 francs in a bag. He has been in custody since, and his trial, set for May 2026, will hear 41 counts including fraud and forgery. His lawyer says he "acted under the conviction that the market would return." Nickel, as it happens, did return, in a small way: at $19,800 a tonne in late 2025 it is still well below the $24,350 at which the receipts were valued.
+
+Halden Marine Survey was fined 2.4 million euros by a Croatian authority and has stopped taking nickel work. Tallis & Weir is being sued by the administrators for 410 million francs, a claim the firm calls "without merit." Three of the banks, two in Austria and one in Singapore, have written off their loans in full. A fourth, which had lent $190 million, offered its staff a bonus pool that year of $63 million; the chief executive, asked about it at a conference in Davos, said that results should be seen in the round.
+
+As for Ingeborg Valtonen, she still works at store 14. Asked what she remembers of the count, she said she thinks mostly of the cold. "The shelves were bare, and the heaters were off because the electricity bill hadn't been paid. I thought, how can you steal something this heavy? Then I thought, it's easy, if nobody carries it."

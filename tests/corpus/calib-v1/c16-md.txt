@@ -1,0 +1,197 @@
+# Runbook: Brine Queue Stalls on the Harbor Ingest Cluster
+
+**Owner:** Platform Reliability, Harbor team
+**Last reviewed:** 2026-11-03
+**Applies to:** ingest clusters `harbor-east` and `harbor-north`
+**Severity guide:** SEV2 when backlog age exceeds 15 minutes, SEV1 when customer-visible delays exceed 45 minutes
+
+## 1. What this runbook covers
+
+The Harbor ingest cluster accepts telemetry from roughly 40,000 field devices and writes it into an internal message queue we call "brine". A stall means the queue stops draining: consumers are alive, but the oldest unprocessed message keeps getting older. This runbook walks the on-call engineer through confirming a stall, finding the cause, and recovering without losing data.
+
+It does **not** cover:
+
+- Complete cluster outages (see the *Cluster Cold Start* runbook).
+- Billing pipeline delays, which use a separate queue.
+- Device firmware problems that cause bad payloads at the source.
+
+## 2. Quick reference
+
+| Symptom | Likely cause | Jump to |
+|---|---|---|
+| Backlog age rising, consumer CPU near zero | Poison message blocking a partition | [4.2](#42-poison-message) |
+| Backlog age rising, consumer CPU pegged | Slow downstream database | [4.3](#43-slow-downstream-writes) |
+| Backlog age rising, consumers repeatedly restarting | Memory pressure or bad deploy | [4.4](#44-consumer-crash-loop) |
+| One partition stuck, others healthy | Leader election flapping | [4.5](#45-partition-leader-flapping) |
+| All consumers idle, producers healthy | Credential or network policy change | [4.6](#46-credentials-and-network) |
+
+## 3. Confirm the stall
+
+Do not trust a single alert. The `BrineBacklogAge` alert fires on a five-minute window and occasionally trips during a planned compaction.
+
+1. Open the **Brine Overview** dashboard and select the cluster named in the page.
+2. Check the panel *Oldest message age (p100)*. A real stall shows a steadily rising line, not a sawtooth.
+3. Check *Consumer lag by partition*. Write down the partitions whose lag is above 50,000 messages.
+4. Run the lag command from a bastion host:
+
+```bash
+brinectl lag --cluster harbor-east --group ingest-writers --sort lag --limit 10
+```
+
+Example output of a healthy cluster:
+
+```text
+PARTITION  OWNER           LAG     OLDEST_AGE
+0          writer-7c4f     212     1.4s
+1          writer-2b9a     187     1.1s
+2          writer-91de     240     1.9s
+```
+
+Example output of a stall on partition 11:
+
+```text
+PARTITION  OWNER           LAG      OLDEST_AGE
+11         writer-5a60     381204   17m42s
+3          writer-2b9a     301      2.0s
+```
+
+5. Open an incident in the tracker, set the severity from the table in the header, and post the partition list in the incident channel.
+
+> **Note:** If the oldest age is under five minutes and falling, you are watching a recovery, not a stall. Resolve the alert and add a comment.
+
+## 4. Diagnose
+
+### 4.1 First look
+
+Run these three commands before touching anything. They are read-only and safe.
+
+```bash
+kubectl -n harbor get pods -l app=ingest-writer -o wide
+kubectl -n harbor top pods -l app=ingest-writer
+brinectl partitions --cluster harbor-east --state
+```
+
+Write down:
+
+- how many writer pods are `Running` versus `CrashLoopBackOff`;
+- the restart counts;
+- the leader node for each stuck partition.
+
+### 4.2 Poison message
+
+A poison message is a payload the writer cannot parse or cannot validate, which it retries forever instead of skipping. The signature is one partition with a fixed offset, writer CPU near zero, and a repeated error in the logs.
+
+```bash
+kubectl -n harbor logs deploy/ingest-writer --since=10m \
+  | grep -E 'decode failed|schema violation' \
+  | sort | uniq -c | sort -rn | head
+```
+
+If one offset dominates the output:
+
+1. Record the partition and offset in the incident.
+2. Dump the message to a file for later analysis:
+   ```bash
+   brinectl peek --cluster harbor-east --partition 11 --offset 4418203 > /tmp/poison-11-4418203.bin
+   ```
+3. Move the message to the dead-letter topic and advance the consumer:
+   ```bash
+   brinectl skip --cluster harbor-east --group ingest-writers \
+     --partition 11 --offset 4418203 --dead-letter harbor.dlq
+   ```
+4. Watch the lag drop for two minutes. If it does not, return to section 4.1.
+
+**Never** reset the offset of a whole partition to "latest". That discards every message in between and has caused customer data loss in the past (see postmortem PM-2025-047).
+
+### 4.3 Slow downstream writes
+
+When writers are busy but throughput is low, the database is usually the bottleneck.
+
+- Check the *Writer batch latency* panel. A p95 above 800 ms is abnormal.
+- Check the database dashboard for lock waits and replication lag.
+- If a long-running migration or analytics query is holding locks, ask the data team to terminate it. The query owner is shown in the `pg_stat_activity` view.
+
+Temporary relief: reduce the batch size so that each transaction holds locks for less time.
+
+```bash
+kubectl -n harbor set env deploy/ingest-writer WRITER_BATCH_SIZE=250
+```
+
+Restore the default of 1000 once the database recovers, and record both changes in the incident timeline.
+
+### 4.4 Consumer crash loop
+
+1. Get the last termination reason:
+   ```bash
+   kubectl -n harbor get pod writer-5a60 -o jsonpath='{.status.containerStatuses[0].lastState.terminated.reason}'
+   ```
+2. `OOMKilled` means memory pressure. Check whether a deploy changed the limits in the last 24 hours.
+3. If a deploy is the suspect, roll it back:
+   ```bash
+   kubectl -n harbor rollout undo deploy/ingest-writer
+   kubectl -n harbor rollout status deploy/ingest-writer --timeout=180s
+   ```
+4. If no deploy changed, temporarily raise the memory limit by 25 percent and open a follow-up ticket for the owning team.
+
+### 4.5 Partition leader flapping
+
+Symptoms: the same partition changes leader several times a minute, and the lag for that partition grows in steps.
+
+- Check broker network errors in the *Broker health* dashboard.
+- Look for a node with high disk latency. A single slow disk can cause repeated election timeouts.
+- Cordon the suspect node and move the leader manually:
+
+```bash
+brinectl leader-move --cluster harbor-east --partition 11 --to broker-4
+kubectl cordon node-east-17
+```
+
+Page the infrastructure on-call if more than two nodes show high disk latency.
+
+### 4.6 Credentials and network
+
+If every consumer is idle and the producers look healthy, suspect a recent change to secrets or network policy.
+
+- Compare the secret version with the last known good:
+  ```bash
+  kubectl -n harbor get secret brine-client -o jsonpath='{.metadata.annotations.rotated-at}'
+  ```
+- Check the change log of the `harbor-netpol` repository for edits in the last day.
+- A rotated secret that was not picked up needs a rolling restart:
+  ```bash
+  kubectl -n harbor rollout restart deploy/ingest-writer
+  ```
+
+## 5. Recovery verification
+
+A stall is not resolved when the alert clears. Resolve it only when all of these are true:
+
+- [ ] Oldest message age is under 60 seconds for ten consecutive minutes.
+- [ ] Lag on every partition is under 5,000 messages.
+- [ ] The dead-letter topic count matches what you moved (no unexpected growth).
+- [ ] No pod restarted in the last ten minutes.
+- [ ] Customer support has been told whether any delayed data needs a backfill notice.
+
+## 6. After the incident
+
+1. Write the timeline in the incident document within one working day.
+2. If a message went to the dead-letter topic, open a ticket for the device team with the partition, offset and saved file.
+3. Schedule a review within five working days for any SEV1, and within ten for a SEV2 that lasted longer than an hour.
+4. Update this runbook if any step was wrong or missing. Small corrections do not need approval; structural changes go through the reliability review.
+
+## Appendix A: Useful numbers
+
+| Item | Normal | Worry |
+|---|---|---|
+| Writer pods per cluster | 24 | fewer than 18 |
+| Batch size | 1000 | below 250 |
+| Oldest message age | under 5 s | over 5 min |
+| Dead-letter rate | under 3 per hour | over 20 per hour |
+| Broker disk latency (p99) | 4 ms | above 25 ms |
+
+## Appendix B: Contacts
+
+- Platform Reliability on-call: page through the `harbor-primary` schedule.
+- Infrastructure on-call: `infra-primary` schedule.
+- Data platform (database): `data-primary` schedule.
+- Device firmware liaison: open a ticket in the `FIELD` project, do not page.

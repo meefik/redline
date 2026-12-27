@@ -1,0 +1,165 @@
+# ADR-0023: Move session storage from the application database to a dedicated key-value store
+
+- **Status:** Accepted
+- **Date:** 2026-10-27
+- **Deciders:** Eleni Papadakis (platform), Joaquim Ferreira (web), Imogen Strand (security), Tariq Mahmood (SRE)
+- **Supersedes:** ADR-0009 (Sessions in the primary database)
+- **Related:** ADR-0017 (Token format), the incident report for the 3 October checkout slowdown
+
+## Context
+
+Since the first release of the storefront, login sessions have been stored in a
+`sessions` table in the same PostgreSQL cluster that holds orders, customers and
+inventory. ADR-0009 chose this because it needed no new infrastructure and gave
+us transactional guarantees: creating an order and updating the session's
+"last seen" time could happen in one transaction.
+
+Three years on, the table has become a problem.
+
+1. **Write volume.** Every authenticated request refreshes the session's
+   `last_seen_at` column so that idle sessions can expire. In September the
+   sessions table took 41 percent of all row updates in the cluster, although it
+   accounts for under 2 percent of its data.
+2. **Bloat and vacuum pressure.** Because each refresh creates a new row version,
+   autovacuum runs against `sessions` almost continuously. During the sale of
+   3 October, vacuum fell behind, the table grew to six times its normal size,
+   and the extra I/O slowed checkout queries by a factor of three for about forty
+   minutes.
+3. **Coupling.** A failover of the primary database logs everyone out for the
+   duration, including customers who were only browsing and needed no write
+   access. Our recovery objective for browsing is higher than for ordering, and
+   one database cannot honour both.
+4. **Security review.** The security team noted that session identifiers are stored
+   in the clear in a database that is replicated to the analytics warehouse. A
+   leaked warehouse snapshot would contain live credentials.
+
+We considered the problem separately from the choice of technology, since the
+requirements are simple: fast reads and writes by key, expiry built in, and no
+need for joins.
+
+## Decision
+
+We will store sessions in a managed, in-memory key-value store with
+persistence enabled, in a high-availability configuration with one replica in a
+separate zone. The sessions table in PostgreSQL will remain for six weeks as a
+fallback and then be dropped.
+
+Specifically:
+
+- A session is a hash keyed by the **SHA-256 digest** of the session token. The
+  token itself is never stored, so a leaked snapshot cannot be replayed.
+- Every session has a native time-to-live. The sliding idle timeout is 30
+  minutes for customers and 15 for staff, refreshed at most once per minute to
+  limit writes. The absolute lifetime is 14 days and is stored in the value, not
+  as a second timer.
+- The "last seen" refresh no longer touches the database. Features that need
+  the time of the last visit, such as the abandoned-cart email, will read it
+  from an event, not from the session.
+- Writes that must stay atomic with an order, such as attaching a cart to a
+  logged-in customer, will use an idempotent operation keyed by the cart
+  identifier instead of a shared transaction.
+
+## Options considered
+
+| Option | Verdict | Reason |
+|---|---|---|
+| Keep sessions in PostgreSQL, tune vacuum | Rejected | Reduces the symptom for months; the write pattern stays the same. |
+| Signed, stateless tokens (JWT only) | Rejected | Cannot revoke a session before it expires; logout and password changes would need a denylist, which is state again. |
+| Separate PostgreSQL cluster for sessions | Rejected | Solves the coupling but keeps the bloat and costs more than a key-value store. |
+| Managed key-value store | **Chosen** | Fits the access pattern and has built-in expiry. |
+| Self-hosted key-value store | Rejected | Our team has no on-call capacity for another stateful system. |
+
+## Consequences
+
+### Positive
+
+- Row updates in the main cluster should fall by roughly 40 percent, which removes
+  the vacuum contention seen on 3 October.
+- A database failover no longer ends browsing sessions.
+- A stolen database or warehouse snapshot no longer yields usable tokens.
+- Idle expiry is enforced by the store and cannot be forgotten by a cleanup job.
+
+### Negative
+
+- A new dependency with its own failure modes and its own bill, estimated at
+  $1,150 per month at current traffic.
+- Persistence is asynchronous, so a store failure can lose up to one second of
+  session writes. A user affected would have to log in again. We accept this: it
+  is a nuisance, not a loss of data that matters.
+- Reports that joined sessions to customers in SQL will stop working. Two exist.
+  Both will be rewritten from the event stream.
+- Developers must run the store locally. The compose file will start one in a
+  container.
+
+### Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| The store is unavailable | The application treats a missing store as "logged out" for browsing and shows a notice at checkout; orders are blocked rather than accepted anonymously. |
+| Migration logs users out | Dual-read for two weeks (below). |
+| Hot keys from a bot hammering one token | The existing rate limiter runs before the session lookup. |
+
+## Migration plan
+
+1. **Week 1.** Deploy the store and the new session adapter behind the flag
+   `sessions.kv_write`, off by default. Add metrics for lookup latency and miss
+   rate.
+2. **Week 2.** Turn on dual write for 10 percent of traffic, then 100 percent.
+   Reads still come from PostgreSQL.
+3. **Week 3.** Switch reads to the new store, falling back to PostgreSQL on a miss
+   and copying the session across. Watch the fallback rate; it should fall to
+   near zero as old sessions expire.
+4. **Week 5.** Turn off the fallback read. Keep dual write for one more week in
+   case of rollback.
+5. **Week 6.** Stop writing to PostgreSQL. Drop the table after a final backup is
+   archived for 90 days.
+
+A rollback at any step before week 6 consists of switching the flag; no data is
+lost because both stores hold the same sessions.
+
+### Verification
+
+We will consider the migration successful when all of the following hold for seven
+consecutive days:
+
+- p99 session lookup latency is under 5 ms measured at the application.
+- The share of requests that find no session despite a valid cookie is below
+  0.1 percent.
+- The main cluster's update rate on the week's busiest hour is at least 35 percent
+  lower than the September baseline.
+
+## Token handling, in code
+
+The adapter derives the storage key as follows. Note that the digest is computed
+on every request, which costs a few microseconds and is acceptable.
+
+```ts
+import { createHash } from "node:crypto";
+
+export function sessionKey(token: string): string {
+  const digest = createHash("sha256").update(token, "utf8").digest("hex");
+  return `sess:v1:${digest}`;
+}
+
+export async function touch(store: KeyValue, token: string, idleSeconds: number) {
+  const key = sessionKey(token);
+  const lastRefresh = await store.hget(key, "refreshed_at");
+  const now = Math.floor(Date.now() / 1000);
+  if (lastRefresh && now - Number(lastRefresh) < 60) return; // at most once a minute
+  await store.multi().hset(key, "refreshed_at", String(now)).expire(key, idleSeconds).exec();
+}
+```
+
+## Open questions
+
+- Whether staff sessions should live in a separate keyspace so that a
+  customer-side incident cannot evict them. Imogen will bring a proposal to the
+  next architecture review.
+- How long to keep the dual-write code. We lean towards deleting it as soon as the
+  table is dropped.
+
+## Follow-ups
+
+- ADR-0024 will cover the event stream that replaces the "last seen" column.
+- The runbook for session store failover is a deliverable of week 1 and owned by
+  Tariq.

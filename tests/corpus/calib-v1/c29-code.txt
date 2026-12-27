@@ -1,0 +1,270 @@
+-- ============================================================================
+-- uart_rx.vhd
+--
+-- Receive side of a small UART for a hobby FPGA board. Samples the serial line
+-- at 16x oversampling, finds the middle of each bit, and delivers one byte at a
+-- time with a one-cycle "valid" strobe. Framing errors (stop bit low) are
+-- flagged but the byte is still delivered so higher layers can decide.
+--
+-- Format: 1 start bit, 8 data bits (least significant first), 1 stop bit, no
+-- parity. The baud rate is set by generics, so the same file serves 9600 baud
+-- on a slow clock and 921600 baud on a fast one.
+--
+-- Reset is synchronous and active high.
+-- ============================================================================
+
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity uart_rx is
+  generic (
+    CLK_HZ    : positive := 50_000_000;  -- system clock frequency
+    BAUD      : positive := 115_200;     -- serial bit rate
+    OVERSAMPLE : positive := 16          -- ticks per bit
+  );
+  port (
+    clk        : in  std_logic;
+    rst        : in  std_logic;
+    rxd        : in  std_logic;                     -- asynchronous serial input
+    data       : out std_logic_vector(7 downto 0);  -- received byte
+    valid      : out std_logic;                     -- one-cycle strobe
+    frame_err  : out std_logic;                     -- stop bit was not high
+    busy       : out std_logic                      -- a frame is in progress
+  );
+end entity uart_rx;
+
+architecture rtl of uart_rx is
+
+  -- Number of clock cycles between oversampling ticks, rounded to nearest.
+  constant TICK_DIV : positive := (CLK_HZ + (BAUD * OVERSAMPLE) / 2) / (BAUD * OVERSAMPLE);
+
+  type state_t is (IDLE, START, DATA_BITS, STOP);
+  signal state : state_t := IDLE;
+
+  -- Two-flop synchroniser: the pin is not related to our clock, so a single
+  -- register could go metastable and corrupt the state machine.
+  signal rxd_meta : std_logic := '1';
+  signal rxd_sync : std_logic := '1';
+
+  signal tick_count : integer range 0 to TICK_DIV - 1 := 0;
+  signal tick       : std_logic := '0';
+
+  signal sample_count : integer range 0 to OVERSAMPLE - 1 := 0;
+  signal bit_index    : integer range 0 to 7 := 0;
+  signal shift_reg    : std_logic_vector(7 downto 0) := (others => '0');
+
+  signal data_r      : std_logic_vector(7 downto 0) := (others => '0');
+  signal valid_r     : std_logic := '0';
+  signal frame_err_r : std_logic := '0';
+
+begin
+
+  -- --------------------------------------------------------------------------
+  -- Input synchroniser
+  -- --------------------------------------------------------------------------
+  sync_proc : process (clk)
+  begin
+    if rising_edge(clk) then
+      rxd_meta <= rxd;
+      rxd_sync <= rxd_meta;
+    end if;
+  end process sync_proc;
+
+  -- --------------------------------------------------------------------------
+  -- Tick generator: one pulse every TICK_DIV clocks, i.e. BAUD*OVERSAMPLE Hz.
+  -- The counter is free running; the state machine realigns itself to the
+  -- start bit by counting ticks, not by resetting this counter.
+  -- --------------------------------------------------------------------------
+  tick_proc : process (clk)
+  begin
+    if rising_edge(clk) then
+      if rst = '1' then
+        tick_count <= 0;
+        tick       <= '0';
+      elsif tick_count = TICK_DIV - 1 then
+        tick_count <= 0;
+        tick       <= '1';
+      else
+        tick_count <= tick_count + 1;
+        tick       <= '0';
+      end if;
+    end if;
+  end process tick_proc;
+
+  -- --------------------------------------------------------------------------
+  -- Receiver state machine
+  --
+  -- IDLE      waits for the line to fall.
+  -- START     counts to the middle of the start bit and checks it is still low;
+  --           a short glitch is rejected and we return to IDLE.
+  -- DATA_BITS samples each data bit in its middle, shifting right so the first
+  --           bit received ends in the least significant position.
+  -- STOP      samples the stop bit in its middle and presents the result.
+  -- --------------------------------------------------------------------------
+  fsm_proc : process (clk)
+  begin
+    if rising_edge(clk) then
+      valid_r <= '0';  -- default: strobe lasts a single cycle
+
+      if rst = '1' then
+        state        <= IDLE;
+        sample_count <= 0;
+        bit_index    <= 0;
+        frame_err_r  <= '0';
+      elsif tick = '1' then
+        case state is
+
+          when IDLE =>
+            if rxd_sync = '0' then
+              state        <= START;
+              sample_count <= 0;
+            end if;
+
+          when START =>
+            if sample_count = OVERSAMPLE / 2 - 1 then
+              if rxd_sync = '0' then
+                state        <= DATA_BITS;
+                sample_count <= 0;
+                bit_index    <= 0;
+              else
+                state <= IDLE;  -- false start, ignore
+              end if;
+            else
+              sample_count <= sample_count + 1;
+            end if;
+
+          when DATA_BITS =>
+            if sample_count = OVERSAMPLE - 1 then
+              sample_count <= 0;
+              shift_reg    <= rxd_sync & shift_reg(7 downto 1);
+              if bit_index = 7 then
+                state <= STOP;
+              else
+                bit_index <= bit_index + 1;
+              end if;
+            else
+              sample_count <= sample_count + 1;
+            end if;
+
+          when STOP =>
+            if sample_count = OVERSAMPLE - 1 then
+              data_r      <= shift_reg;
+              valid_r     <= '1';
+              frame_err_r <= not rxd_sync;
+              state       <= IDLE;
+              sample_count <= 0;
+            else
+              sample_count <= sample_count + 1;
+            end if;
+
+        end case;
+      end if;
+    end if;
+  end process fsm_proc;
+
+  data      <= data_r;
+  valid     <= valid_r;
+  frame_err <= frame_err_r;
+  busy      <= '0' when state = IDLE else '1';
+
+end architecture rtl;
+
+
+-- ============================================================================
+-- uart_rx_tb.vhd  (simulation only)
+--
+-- Drives a few bytes into the receiver at 115200 baud, including one with a
+-- bad stop bit, and checks the results with assertions. Run it for 2 ms.
+-- ============================================================================
+
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity uart_rx_tb is
+end entity uart_rx_tb;
+
+architecture sim of uart_rx_tb is
+
+  constant CLK_PERIOD : time := 20 ns;                 -- 50 MHz
+  constant BIT_TIME   : time := 8680 ns;               -- 1 / 115200, rounded
+
+  signal clk       : std_logic := '0';
+  signal rst       : std_logic := '1';
+  signal rxd       : std_logic := '1';
+  signal data      : std_logic_vector(7 downto 0);
+  signal valid     : std_logic;
+  signal frame_err : std_logic;
+  signal busy      : std_logic;
+
+  signal received  : integer := 0;
+
+  -- Sends one frame on the serial line, with a choice of stop-bit level.
+  procedure send_byte (
+    signal line : out std_logic;
+    constant b  : in  std_logic_vector(7 downto 0);
+    constant stop_level : in std_logic := '1'
+  ) is
+  begin
+    line <= '0';                      -- start bit
+    wait for BIT_TIME;
+    for i in 0 to 7 loop
+      line <= b(i);
+      wait for BIT_TIME;
+    end loop;
+    line <= stop_level;               -- stop bit
+    wait for BIT_TIME;
+    line <= '1';                      -- back to idle
+    wait for BIT_TIME;
+  end procedure;
+
+begin
+
+  clk <= not clk after CLK_PERIOD / 2;
+
+  dut : entity work.uart_rx
+    generic map (CLK_HZ => 50_000_000, BAUD => 115_200, OVERSAMPLE => 16)
+    port map (
+      clk => clk, rst => rst, rxd => rxd,
+      data => data, valid => valid, frame_err => frame_err, busy => busy
+    );
+
+  stimulus : process
+  begin
+    wait for 200 ns;
+    rst <= '0';
+    wait for 5 * BIT_TIME;
+
+    send_byte(rxd, x"A5");
+    send_byte(rxd, x"3C");
+    send_byte(rxd, x"00");
+    send_byte(rxd, x"FF", '0');  -- framing error on purpose
+    wait for 3 * BIT_TIME;
+
+    assert received = 4
+      report "expected 4 bytes, got " & integer'image(received)
+      severity failure;
+
+    report "uart_rx_tb finished without errors" severity note;
+    wait;
+  end process stimulus;
+
+  checker : process (clk)
+    type byte_array is array (0 to 3) of std_logic_vector(7 downto 0);
+    constant expected : byte_array := (x"A5", x"3C", x"00", x"FF");
+  begin
+    if rising_edge(clk) and valid = '1' then
+      assert data = expected(received)
+        report "byte " & integer'image(received) & " mismatch"
+        severity error;
+      if received = 3 then
+        assert frame_err = '1' report "framing error not flagged" severity error;
+      else
+        assert frame_err = '0' report "spurious framing error" severity error;
+      end if;
+      received <= received + 1;
+    end if;
+  end process checker;
+
+end architecture sim;

@@ -1,0 +1,320 @@
+# Code review export: `tallow/pr-612` "Streaming checksum for chunked uploads"
+
+- **Repository:** `tallow-store` (Python 3.12, `tallow/` package)
+- **Author:** @orsolya-fenn · **Reviewers:** @dmitri-vale, @haruka-boyle, @pell
+- **Branch:** `ofenn/stream-checksum` -> `main`
+- **Opened:** 2026-05-04 · **Exported:** 2026-05-08 16:20 UTC
+- **CI at export:** 2 of 3 required checks green (`lint`, `unit`); `integration-s3` failing
+
+## Description
+
+Replaces the whole-object `hashlib.sha256` pass at the end of `UploadSession.finish()` with a running digest updated as each chunk lands. Large uploads no longer re-read the staged file from disk.
+
+Benchmarks on `bench/upload_1g.py` (3 runs, c6i.2xlarge):
+
+| Build | finish() p50 | finish() p95 | RSS peak |
+| --- | --- | --- | --- |
+| main (`e19b7ac`) | 4.81 s | 5.22 s | 311 MB |
+| this branch (`7d20c3f`) | 0.04 s | 0.06 s | 314 MB |
+
+Not changed: the wire format, the `X-Tallow-Digest` header, and the `Manifest.v2` schema.
+
+Closes #588.
+
+---
+
+## Files changed
+
+| File | + | - |
+| --- | --- | --- |
+| `tallow/upload/session.py` | 61 | 29 |
+| `tallow/upload/digest.py` | 44 | 0 |
+| `tests/upload/test_session_digest.py` | 118 | 0 |
+| `tallow/storage/staging.py` | 7 | 3 |
+
+---
+
+## Thread 1: `tallow/upload/session.py`
+
+Line 74 of the new file.
+
+```diff
+@@ -58,17 +58,29 @@ class UploadSession:
+     def __init__(self, upload_id: str, staging: StagingDir, *, chunk_size: int = 8 << 20):
+         self.upload_id = upload_id
+         self._staging = staging
+         self._chunk_size = chunk_size
+-        self._received: dict[int, int] = {}
++        self._received: dict[int, int] = {}
++        self._digest = RunningDigest()
++        self._next_expected = 0
+
+     def put_chunk(self, index: int, data: bytes) -> None:
+         if index in self._received:
+             raise DuplicateChunk(index)
+         self._staging.write(self.upload_id, index, data)
+         self._received[index] = len(data)
++        self._digest.feed(index, data)
+```
+
+**@dmitri-vale** commented:
+
+> `feed(index, data)` is called in arrival order, but SHA-256 is order dependent. Clients are allowed to send chunks in parallel (see `docs/protocol.md` §4.2, "up to 4 in flight"). What happens when chunk 3 lands before chunk 2?
+
+**@orsolya-fenn** replied:
+
+> That's what `RunningDigest` is for, it buffers out-of-order chunks and only folds in `index == _next_expected`. See `digest.py:31`. The buffer is bounded by `MAX_INFLIGHT * chunk_size` = 32 MiB.
+
+**@dmitri-vale** replied:
+
+> OK, I read digest.py. The bound is only true if the client honours the 4-in-flight limit. The server doesn't enforce it, `put_chunk` happily accepts index 900 when `_next_expected` is 0. A misbehaving client sends chunks 1..N in reverse and the server holds the whole object in RAM. That is a memory DoS that the old code did not have.
+
+**@orsolya-fenn** replied:
+
+> Fair. Two options: (a) reject `index >= _next_expected + MAX_INFLIGHT` with `OutOfWindow` (HTTP 409), or (b) spill the pending chunks to the staging dir and re-read them when the window catches up. (a) is simple but changes behaviour for clients that today send in any order. (b) keeps the old contract but means we re-read some chunks.
+>
+> I prefer (b) for compat. We can read from staging since the data is already written there on line 69.
+
+**@haruka-boyle** replied:
+
+> +1 to (b). Option (a) would break `tallow-cli` v0.9, which prefetches 16 chunks. I checked the changelog; v0.9 shipped in Feb and is still on ~30% of the fleet.
+
+**Status:** resolved in `a41c0f8` (see Thread 4).
+
+---
+
+## Thread 2: `tallow/upload/digest.py`
+
+```diff
+@@ -0,0 +1,44 @@
++from __future__ import annotations
++
++import hashlib
++from collections.abc import Callable
++
++MAX_INFLIGHT = 4
++
++
++class RunningDigest:
++    """Fold chunks into a SHA-256 in index order, tolerating reordering."""
++
++    def __init__(self, *, reader: Callable[[int], bytes] | None = None) -> None:
++        self._h = hashlib.sha256()
++        self._next = 0
++        self._pending: dict[int, bytes] = {}
++        self._reader = reader
++
++    def feed(self, index: int, data: bytes) -> None:
++        if index < self._next:
++            raise ValueError(f"chunk {index} already folded")
++        if index == self._next:
++            self._h.update(data)
++            self._next += 1
++            self._drain()
++        else:
++            self._pending[index] = data
++
++    def _drain(self) -> None:
++        while self._next in self._pending:
++            self._h.update(self._pending.pop(self._next))
++            self._next += 1
++
++    def hexdigest(self) -> str:
++        if self._pending:
++            raise IncompleteDigest(sorted(self._pending))
++        return self._h.hexdigest()
+```
+
+**@pell** commented on line `+23` (`self._pending[index] = data`):
+
+> Nit but it matters: `data` is a `bytes` slice of the request buffer in the aiohttp handler. If the handler passes a `memoryview` later (there's a TODO in `server.py:212`), this stores a view into a buffer that gets recycled after the request returns. Copy defensively or document that `feed` takes ownership.
+
+**@orsolya-fenn** replied:
+
+> Today it's `bytes`, but agreed it's a trap. With the spill approach in Thread 1 we no longer keep `data` at all, so the question goes away.
+
+**@pell** replied:
+
+> Then keep the type hint `bytes` and add an `assert isinstance(data, bytes)` in debug builds, so the memoryview change fails loudly the day somebody makes it.
+
+**Status:** resolved in `a41c0f8`.
+
+---
+
+## Thread 3: `tests/upload/test_session_digest.py`
+
+```diff
+@@ -0,0 +1,118 @@
++import hashlib
++import random
++
++import pytest
++
++from tallow.upload.session import UploadSession
++from tests.support import FakeStaging
++
++
++@pytest.mark.parametrize("seed", range(20))
++def test_any_order_matches_whole_object(seed):
++    rng = random.Random(seed)
++    chunks = [rng.randbytes(rng.choice([1 << 10, 1 << 16])) for _ in range(12)]
++    order = list(range(12))
++    rng.shuffle(order)
++    s = UploadSession("u-1", FakeStaging(), chunk_size=1 << 16)
++    for i in order:
++        s.put_chunk(i, chunks[i])
++    assert s.finish().sha256 == hashlib.sha256(b"".join(chunks)).hexdigest()
+```
+
+**@haruka-boyle** commented:
+
+> Good test, but shuffling 12 chunks with a window of 4 means most seeds violate the window and will fail once Thread 1 lands. Which is the point, I guess; just make sure the parametrization shuffles within-window for the happy path and has a separate `test_out_of_window_*` for the rejection / spill path.
+>
+> Also: `rng.choice([1 << 10, 1 << 16])` mixes chunk sizes under a fixed `chunk_size=1<<16`. Is a short non-final chunk even legal? `docs/protocol.md` §4.3 says only the *last* chunk may be short.
+
+**@orsolya-fenn** replied:
+
+> Not legal. Only the last chunk may be short, so my test is feeding the session invalid input and passing by accident because the digest doesn't care. I'll generate full-size chunks except the last.
+
+**@haruka-boyle** replied:
+
+> Nice catch on yourself. And it exposes a second gap: does `put_chunk` validate that? Right now I don't see a check.
+
+**@orsolya-fenn** replied:
+
+> It does not. I'll file that separately (#614) instead of widening this PR.
+
+**Status:** open, test rewritten in `a41c0f8`; #614 filed.
+
+---
+
+## Thread 4: follow-up commit `a41c0f8`
+
+**@orsolya-fenn** pushed "spill out-of-window chunks to staging; copy-free digest":
+
+```diff
+--- a/tallow/upload/digest.py
++++ b/tallow/upload/digest.py
+@@ -9,14 +9,24 @@ MAX_INFLIGHT = 4
+
+ class RunningDigest:
+     """Fold chunks into a SHA-256 in index order, tolerating reordering."""
+
+-    def __init__(self, *, reader: Callable[[int], bytes] | None = None) -> None:
++    def __init__(self, *, reader: Callable[[int], bytes]) -> None:
+         self._h = hashlib.sha256()
+         self._next = 0
+-        self._pending: dict[int, bytes] = {}
++        self._pending: set[int] = set()
+         self._reader = reader
+
+-    def feed(self, index: int, data: bytes) -> None:
++    def feed(self, index: int, data: bytes | None) -> None:
++        # `data` is None when the chunk was spilled; the reader fetches it
++        # from staging when the window reaches it.
+         if index < self._next:
+             raise ValueError(f"chunk {index} already folded")
+         if index == self._next:
+-            self._h.update(data)
++            self._h.update(data if data is not None else self._reader(index))
+             self._next += 1
+             self._drain()
+         else:
+-            self._pending[index] = data
++            self._pending.add(index)
+
+     def _drain(self) -> None:
+         while self._next in self._pending:
+-            self._h.update(self._pending.pop(self._next))
++            self._pending.discard(self._next)
++            self._h.update(self._reader(self._next))
+             self._next += 1
+```
+
+**@dmitri-vale** commented on the `_drain` hunk:
+
+> Better memory story. But `_reader(i)` re-reads an 8 MiB chunk from disk for each spilled chunk, which is exactly the I/O the PR was trying to avoid in the pathological ordering. Fine for correctness; I'd like the PR description to say that the fast path is in-order arrival only.
+
+**@orsolya-fenn** replied:
+
+> Updated the description. Also measured the 16-in-flight `tallow-cli` v0.9 pattern: finish() p50 is 0.31 s versus 4.81 s on main, because most reordering is local and the staged chunks are still in page cache.
+
+**@dmitri-vale** replied:
+
+> Good. Approving once the integration job is green.
+
+---
+
+## Thread 5: CI failure `integration-s3`
+
+```text
+tests/integration/test_s3_multipart.py::test_resume_after_restart FAILED     [ 41%]
+
+=================================== FAILURES ===================================
+____________________ test_resume_after_restart[chunks=7] _____________________
+
+    def test_resume_after_restart(s3_bucket, tmp_path, chunks):
+        s = UploadSession("u-77", StagingDir(tmp_path), chunk_size=1 << 20)
+        for i in range(chunks // 2):
+            s.put_chunk(i, payload(i))
+        state = s.snapshot()
+        del s
+        s2 = UploadSession.restore(state, StagingDir(tmp_path))
+        for i in range(chunks // 2, chunks):
+            s2.put_chunk(i, payload(i))
+>       assert s2.finish().sha256 == expected_digest(chunks)
+E       AssertionError: assert 'c2a7...91e0' == '5f0d...b3a6'
+E        +  where 'c2a7...91e0' = Manifest(upload_id='u-77', sha256='c2a7...91e0', parts=7).sha256
+
+tests/integration/test_s3_multipart.py:63: AssertionError
+```
+
+**@orsolya-fenn** commented:
+
+> Of course. `restore()` builds a fresh `RunningDigest`, so after a restart the digest only covers chunks received post-restart. `snapshot()` doesn't serialize the hash state. I can't pickle a `hashlib` object.
+
+**@pell** replied:
+
+> Two ways out. `hashlib.sha256` objects can't be serialized, but you can recompute: on `restore()`, replay chunks `0.._next-1` from staging through a new digest. That costs the I/O we're trying to save, but only on the rare restart path. The alternative is a hand-rolled SHA-256 with exportable state, which I'd veto in review for security-hygiene reasons.
+
+**@orsolya-fenn** replied:
+
+> Replay on restore it is. I'll gate it on `_next > 0` so fresh uploads pay nothing.
+
+```diff
+@@ -121,6 +121,13 @@ class UploadSession:
+     @classmethod
+     def restore(cls, state: SessionState, staging: StagingDir) -> "UploadSession":
+         s = cls(state.upload_id, staging, chunk_size=state.chunk_size)
+         s._received = dict(state.received)
++        s._digest = RunningDigest(reader=lambda i: staging.read(state.upload_id, i))
++        # Hash state is not serializable; rebuild from the contiguous prefix.
++        for i in range(state.next_expected):
++            s._digest.feed(i, None)
++        for i in sorted(k for k in state.received if k >= state.next_expected):
++            s._digest.feed(i, None)
+         return s
+```
+
+**@haruka-boyle** commented:
+
+> `next_expected` must be saved in `SessionState` or this is an `AttributeError`. Is it in the dataclass?
+
+**@orsolya-fenn** replied:
+
+> No. Adding it, with a default of 0 so older snapshots still load (and replay from index 0, which is correct, just slower).
+
+**Status:** open pending CI re-run.
+
+---
+
+## Summary of requested changes
+
+- [x] Bound or spill out-of-window chunks (Thread 1)
+- [x] Defensive typing on `feed` (Thread 2)
+- [x] Valid chunk sizes in tests (Thread 3), #614 filed for server-side validation
+- [x] Describe fast-path assumption in the PR text (Thread 4)
+- [ ] Persist `next_expected`; verify resume path on `integration-s3` (Thread 5)
+- [ ] Re-benchmark after the spill change and update the table above
+
+**Merge blockers:** the two unchecked items, plus approval from @haruka-boyle (currently "comment only").

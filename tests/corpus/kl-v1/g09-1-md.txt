@@ -1,0 +1,271 @@
+# Runbook: Ingest Lag on the `skerry` Event Pipeline
+
+**Owner:** pipeline-oncall (rota `PD-SKERRY-2`) · **Last verified:** 2026-02-26 against skerry `4.18.3` · **Page severity:** SEV2 when p95 lag > 90 s for 10 min
+
+> This runbook covers consumer lag on the `skerry-ingest` consumer group. For broker outages see [broker-loss.md](./broker-loss.md); for schema rejects see [dlq-triage.md](./dlq-triage.md#schema-rejects).
+
+## 0. Quick reference
+
+| Item | Value |
+| --- | --- |
+| Cluster | `kfk-eu2-b` (9 brokers, KRaft, 3 controllers) |
+| Topic | `skerry.events.v7` (96 partitions, RF 3, `min.insync.replicas=2`) |
+| Consumer group | `skerry-ingest-prod` |
+| Dashboards | [Ingest lag](https://grafana.example.invalid/d/sk-lag-7f2/ingest-lag), [Writer pool](https://grafana.example.invalid/d/sk-wr-1c9/writer-pool) |
+| Config repo | `infra/skerry/overlays/eu2/` |
+| Normal p95 lag | 2.4 s (weekday 09:00-18:00 UTC), 0.8 s (night) |
+| Normal writer pool | 14 pods, 1.7 vCPU each |
+
+## 1. Is it real?
+
+Before doing anything, rule out a measuring artefact. The lag exporter occasionally reports stale offsets after a controller election.
+
+1. Open the *Ingest lag* dashboard and set the range to the last 3 hours.
+2. Compare `skerry_group_lag_seconds` with `skerry_group_lag_records`. If seconds are high and records are flat, the exporter is stuck, not the consumers.
+3. Confirm directly:
+
+```console
+$ kcat-wrap describe-group skerry-ingest-prod --cluster kfk-eu2-b | head -n 14
+GROUP               TOPIC               PART  CUR-OFF     END-OFF     LAG     MEMBER
+skerry-ingest-prod  skerry.events.v7    0     88410221    88410230    9       writer-6d8f-a1
+skerry-ingest-prod  skerry.events.v7    1     88377104    88377110    6       writer-6d8f-b4
+skerry-ingest-prod  skerry.events.v7    2     88401897    88402940    1043    writer-6d8f-c9
+skerry-ingest-prod  skerry.events.v7    3     88390001    88390004    3       writer-6d8f-a1
+skerry-ingest-prod  skerry.events.v7    4     88395542    88395549    7       writer-6d8f-d2
+...
+(truncated, 91 more rows)
+```
+
+Reading the output:
+
+- Lag spread evenly across partitions (most under 50, none over 500): consumers are healthy; go to [section 2](#2-triage-tree) only if the dashboard also shows a rising *end* offset rate.
+- Lag concentrated in a handful of partitions: hot keys; go to [section 4](#4-hot-partition).
+- Lag everywhere above 100k records: writers are slow or absent; start at [section 3](#3-writers-are-slow).
+
+## 2. Triage tree
+
+```text
+lag alert fired
+|
++-- exporter stuck? (seconds high, records flat)
+|     yes -> restart `lag-exporter` deployment, wait 3 min, recheck
+|     no  -> continue
+|
++-- group state != Stable ?
+|     yes -> rebalance storm: section 5
+|     no  -> continue
+|
++-- lag concentrated in <= 8 partitions ?
+|     yes -> section 4
+|     no  -> continue
+|
++-- writer pods < 14 or CPU throttled ?
+|     yes -> section 3.1
+|     no  -> section 3.2 (downstream sink)
+```
+
+### 2.1 Check group state
+
+```console
+$ kcat-wrap group-state skerry-ingest-prod --cluster kfk-eu2-b
+state=Stable  generation=4417  members=14  coordinator=broker-5  last_rebalance=2026-02-26T08:12:40Z
+```
+
+A `generation` that climbs more than twice in ten minutes is a rebalance storm regardless of `state`.
+
+## 3. Writers are slow
+
+### 3.1 Pool size and throttling
+
+```console
+$ kubectl -n skerry get pods -l app=writer -o wide
+NAME                       READY   STATUS    RESTARTS   AGE     IP             NODE
+writer-6d8f-a1             1/1     Running   0          6d2h    10.42.17.31    gke-eu2-np4-9c1
+writer-6d8f-b4             1/1     Running   0          6d2h    10.42.19.8     gke-eu2-np4-0e7
+writer-6d8f-c9             1/1     Running   3          41m     10.42.17.44    gke-eu2-np4-9c1
+writer-6d8f-d2             1/1     Running   0          6d2h    10.42.21.12    gke-eu2-np4-b53
+...
+```
+
+A restart count above 1 in the last hour usually means an OOM. Check:
+
+```console
+$ kubectl -n skerry describe pod writer-6d8f-c9 | grep -A4 'Last State'
+    Last State:     Terminated
+      Reason:       OOMKilled
+      Exit Code:    137
+      Started:      Thu, 26 Feb 2026 09:02:11 +0000
+```
+
+If OOMKilled, **do not** raise the memory limit first. The usual cause is a batch of oversized events held in the writer's staging buffer. See [section 3.3](#33-oversized-batches).
+
+CPU throttling check (PromQL):
+
+```promql
+sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="skerry",container="writer"}[5m]))
+  / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="skerry",container="writer"}[5m]))
+```
+
+Any pod above `0.25` for 10 minutes: bump the CPU limit by one step in the overlay (`1700m` -> `2200m`) and let Argo roll it.
+
+### 3.2 Downstream sink
+
+The writers target the `ledgerdb` cluster. A slow sink looks like healthy CPU and a long `commit` span:
+
+| Symptom | Likely cause | Action |
+| --- | --- | --- |
+| `sink_commit_ms` p95 > 800 | checkpoint stall on `ledgerdb` | page `db-oncall`, link this alert |
+| `sink_commit_ms` fine, `sink_queue_depth` > 4000 | writer back-pressure disabled | check `WRITER_BP=on` in the configmap |
+| `sink_retry_total` rising by > 50/s | `serialization_failure` retries | see section 3.2.1 |
+| nothing unusual | go back to section 1 | measuring artefact is likely |
+
+#### 3.2.1 Retry storms
+
+```console
+$ kubectl -n skerry logs deploy/writer --since=10m | grep -c 'retry attempt'
+2381
+$ kubectl -n skerry logs deploy/writer --since=10m | grep 'retry attempt' | tail -n 3
+2026-02-26T09:14:51.002Z WARN  sink  retry attempt=3/5 table=ledger_entries err="could not serialize access due to concurrent update" key=acct:8841207
+2026-02-26T09:14:51.044Z WARN  sink  retry attempt=3/5 table=ledger_entries err="could not serialize access due to concurrent update" key=acct:8841207
+2026-02-26T09:14:51.101Z WARN  sink  retry attempt=4/5 table=ledger_entries err="could not serialize access due to concurrent update" key=acct:8841207
+```
+
+The same key repeated is the signature of a hot account; that is section 4, not a database problem.
+
+### 3.3 Oversized batches
+
+The staging buffer is capped at `WRITER_STAGE_MB=384`. A single partition of 5 MB events can fill it in under a minute.
+
+```console
+$ kubectl -n skerry exec writer-6d8f-c9 -- curl -s localhost:9102/debug/stage | jq '{used_mb, parts: .parts | sort_by(-.mb) | .[:3]}'
+{
+  "used_mb": 371.6,
+  "parts": [
+    { "part": 41, "mb": 212.3 },
+    { "part": 17, "mb": 40.8 },
+    { "part": 2,  "mb": 33.0 }
+  ]
+}
+```
+
+Partition 41 holding more than half the buffer: find the producer.
+
+```console
+$ kcat-wrap peek skerry.events.v7 --part 41 --last 3 --headers --cluster kfk-eu2-b | cut -c1-120
+% key=acct:7700193 ts=1772097244081 hdr[producer]=import-bridge-3 size=5242880
+% key=acct:7700193 ts=1772097244090 hdr[producer]=import-bridge-3 size=5242880
+% key=acct:7700193 ts=1772097244102 hdr[producer]=import-bridge-3 size=5198711
+```
+
+If the producer is `import-bridge-*`, see [import-bridge throttling](./import-bridge.md#throttle). It's a legitimate bulk import, not an attack.
+
+## 4. Hot partition
+
+A hot partition has one consumer thread doing all the work for one key. More writers will not help.
+
+### 4.1 Identify
+
+```console
+$ kcat-wrap top-keys skerry.events.v7 --part 41 --window 60s --cluster kfk-eu2-b
+RANK  KEY             COUNT   PCT
+1     acct:7700193    5312    88.4
+2     acct:7700201    121     2.0
+3     acct:6150028    77      1.3
+```
+
+### 4.2 Options, in order of preference
+
+1. **Wait it out** if the producer is a known bulk job and the lag has a finite estimated drain (see the table below).
+2. **Enable key spreading** for that account:
+
+   ```yaml
+   # infra/skerry/overlays/eu2/spread.yaml
+   spread:
+     enabled: true
+     accounts:
+       - id: "acct:7700193"
+         fanout: 6        # 1..16
+         until: "2026-02-26T18:00:00Z"
+   ```
+
+   - `fanout` greater than 8 loses per-account ordering guarantees across more sub-keys; ledger reconcile will flag it.
+   - Always set `until`. Entries without an expiry are rejected by the admission webhook as of 4.17.
+3. **Pause the producer** via the owning team's runbook. Do not delete the partition's offsets.
+
+Estimated drain time = `lag_records / (writers_on_partition_rate)`. Typical single-thread rate is 640 rec/s for 5 MB events and 5,800 rec/s for small ones:
+
+| Event size | Rate (rec/s) | Drain of 100k records |
+| --- | --- | --- |
+| 5 MB | 640 | 2 min 36 s |
+| 512 KB | 2,100 | 47 s |
+| < 4 KB | 5,800 | 17 s |
+
+(For the 5 MB case, the staging buffer is the limit long before the CPU is; see section 3.3.)
+
+## 5. Rebalance storm
+
+Signature: `generation` climbing, `members` flapping between 11 and 14.
+
+```console
+$ kubectl -n skerry logs deploy/writer --since=5m | grep -E 'rebalance|session timeout' | tail -n 6
+2026-02-26T09:20:03.771Z INFO  consumer  revoked partitions=[0,3,12,13,24,25,40]
+2026-02-26T09:20:04.019Z INFO  consumer  assigned partitions=[0,3,12,13,24,25,41]
+2026-02-26T09:21:15.340Z WARN  consumer  session timeout; member evicted id=writer-6d8f-d2 lastHeartbeat=45012ms
+2026-02-26T09:21:15.998Z INFO  consumer  revoked partitions=[1,4,19,20,32,33,44]
+2026-02-26T09:21:16.211Z INFO  consumer  assigned partitions=[1,4,19,20,32,33,45]
+2026-02-26T09:21:47.904Z WARN  consumer  poll gap 38.7s exceeds max.poll.interval.ms=30000
+```
+
+The *poll gap* line is the key one. A writer that spends more than 30 s inside a single batch commit is kicked out, which triggers a rebalance, which re-delivers the batch to another writer, which also stalls. The loop feeds itself.
+
+### 5.1 Break the loop
+
+1. Lower the batch size so a commit fits in the poll interval:
+
+   ```bash
+   kubectl -n skerry set env deploy/writer WRITER_BATCH_MAX=250
+   ```
+
+   Default is 1000. Do not go below 100; per-batch overhead then dominates.
+2. If that does not stop it within 5 minutes, raise the interval instead:
+
+   ```bash
+   kubectl -n skerry set env deploy/writer CONSUMER_MAX_POLL_MS=90000
+   ```
+
+3. Revert both after the lag is below 5 s for 30 min. Leaving env overrides on the Deployment makes Argo report `OutOfSync`; either way the change in the overlay is the permanent fix.
+
+### 5.2 What not to do
+
+- Do not scale writers to 28. The group has 96 partitions but sink concurrency limits the useful pool to about 20; beyond that the extra writers only raise rebalance cost.
+- Do not run `kafka-consumer-groups --reset-offsets` unless the incident commander says so. Resetting `--to-latest` drops data that downstream billing needs.
+
+## 6. Verification
+
+After mitigation, record the following in the incident ticket:
+
+- [x] p95 lag back under 5 s for 30 minutes
+- [x] `generation` stable for 30 minutes
+- [ ] `ledger_entries` row count compared to `skerry_events_acked_total` for the window (ask `db-oncall` for the query)
+- [ ] overlay change merged and Argo `Synced`
+
+```console
+$ kcat-wrap group-state skerry-ingest-prod --cluster kfk-eu2-b
+state=Stable  generation=4423  members=14  coordinator=broker-5  last_rebalance=2026-02-26T09:41:09Z
+```
+
+## Appendix A: Environment variables
+
+| Variable | Default | Safe range | Notes |
+| --- | --- | --- | --- |
+| `WRITER_BATCH_MAX` | `1000` | 100-2000 | records per commit |
+| `WRITER_STAGE_MB` | `384` | 128-512 | pod limit is 768 Mi; above 512 risks OOM |
+| `WRITER_BP` | `on` | `on`/`off` | never `off` in prod |
+| `CONSUMER_MAX_POLL_MS` | `30000` | 30000-120000 | longer hides stuck writers |
+| `SINK_RETRY_MAX` | `5` | 1-8 | backoff 40 ms x 2^n, jittered |
+
+## Appendix B: Change history
+
+- `2026-02-26`: added section 5.2 after the 02-19 incident (INC-20977); corrected the safe range for `WRITER_BATCH_MAX`.
+- `2025-12-03`: spread config requires `until` (skerry 4.17).
+- `2025-09-14`: first version, written after INC-20311.

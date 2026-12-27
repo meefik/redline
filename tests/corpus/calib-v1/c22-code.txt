@@ -1,0 +1,238 @@
+//! Calcul des horaires de marée pour le petit port de Saint-Vaast-des-Brumes.
+//!
+//! Ce module implémente une méthode harmonique simplifiée : la hauteur d'eau
+//! est la somme d'un niveau moyen et de quelques composantes sinusoïdales
+//! (M2, S2, N2, K1). Les constantes ci-dessous sont inventées pour l'exemple ;
+//! elles ne doivent servir à aucune navigation réelle.
+
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+use std::fmt;
+
+/// Une composante harmonique de la marée.
+#[derive(Debug, Clone, Copy)]
+pub struct Composante {
+    /// Nom conventionnel (M2, S2, ...).
+    pub nom: &'static str,
+    /// Amplitude en mètres.
+    pub amplitude: f64,
+    /// Vitesse angulaire en degrés par heure.
+    pub vitesse: f64,
+    /// Phase à l'instant de référence, en degrés.
+    pub phase: f64,
+}
+
+/// Les composantes du port, rangées de la plus forte à la plus faible.
+const COMPOSANTES: [Composante; 4] = [
+    Composante { nom: "M2", amplitude: 2.41, vitesse: 28.984, phase: 112.0 },
+    Composante { nom: "S2", amplitude: 0.83, vitesse: 30.000, phase: 148.5 },
+    Composante { nom: "N2", amplitude: 0.47, vitesse: 28.440, phase: 87.3 },
+    Composante { nom: "K1", amplitude: 0.12, vitesse: 15.041, phase: 201.0 },
+];
+
+/// Niveau moyen du port au-dessus du zéro des cartes, en mètres.
+const NIVEAU_MOYEN: f64 = 4.62;
+
+/// Type d'extremum de marée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extremum {
+    PleineMer,
+    BasseMer,
+}
+
+impl fmt::Display for Extremum {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Extremum::PleineMer => write!(f, "pleine mer"),
+            Extremum::BasseMer => write!(f, "basse mer"),
+        }
+    }
+}
+
+/// Un événement de marée : un instant (en heures depuis l'origine) et une hauteur.
+#[derive(Debug, Clone, Copy)]
+pub struct Evenement {
+    pub heure: f64,
+    pub hauteur: f64,
+    pub genre: Extremum,
+}
+
+impl fmt::Display for Evenement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let jours = (self.heure / 24.0).floor() as i64;
+        let reste = self.heure - (jours as f64) * 24.0;
+        let h = reste.floor() as u32;
+        let m = ((reste - h as f64) * 60.0).round() as u32;
+        // L'arrondi peut produire 60 minutes ; on reporte sur l'heure.
+        let (h, m) = if m == 60 { (h + 1, 0) } else { (h, m) };
+        write!(
+            f,
+            "J+{} {:02}h{:02} : {} à {:.2} m",
+            jours, h, m, self.genre, self.hauteur
+        )
+    }
+}
+
+/// Hauteur d'eau prévue à l'instant `t` (en heures depuis l'origine).
+pub fn hauteur(t: f64) -> f64 {
+    let somme: f64 = COMPOSANTES
+        .iter()
+        .map(|c| {
+            let angle = (c.vitesse * t + c.phase).to_radians();
+            c.amplitude * angle.cos()
+        })
+        .sum();
+    NIVEAU_MOYEN + somme
+}
+
+/// Dérivée numérique de la hauteur, par différence centrée.
+/// Un pas d'une minute suffit largement vu la lenteur du signal.
+fn pente(t: f64) -> f64 {
+    let dt = 1.0 / 60.0;
+    (hauteur(t + dt) - hauteur(t - dt)) / (2.0 * dt)
+}
+
+/// Cherche un zéro de la pente entre `a` et `b` par dichotomie.
+/// Renvoie `None` si la pente ne change pas de signe sur l'intervalle.
+fn zero_de_pente(mut a: f64, mut b: f64) -> Option<f64> {
+    let (mut pa, pb) = (pente(a), pente(b));
+    if pa == 0.0 {
+        return Some(a);
+    }
+    if pa.signum() == pb.signum() {
+        return None;
+    }
+    for _ in 0..40 {
+        let milieu = 0.5 * (a + b);
+        let pm = pente(milieu);
+        if pm.abs() < 1e-9 {
+            return Some(milieu);
+        }
+        if pm.signum() == pa.signum() {
+            a = milieu;
+            pa = pm;
+        } else {
+            b = milieu;
+        }
+    }
+    Some(0.5 * (a + b))
+}
+
+/// Liste les pleines et basses mers entre `debut` et `fin` (heures).
+///
+/// On balaie l'intervalle par tranches de 20 minutes, ce qui garantit qu'au
+/// plus un extremum se trouve dans une tranche (la période la plus courte
+/// parmi nos composantes dominantes est d'environ douze heures).
+pub fn extremums(debut: f64, fin: f64) -> Vec<Evenement> {
+    let pas = 1.0 / 3.0;
+    let mut resultat = Vec::new();
+    let mut t = debut;
+    while t < fin {
+        let suivant = (t + pas).min(fin);
+        if let Some(z) = zero_de_pente(t, suivant) {
+            let h = hauteur(z);
+            // La dérivée seconde décide du type : positive en bas, négative en haut.
+            let courbure = pente(z + 0.01) - pente(z - 0.01);
+            let genre = if courbure < 0.0 {
+                Extremum::PleineMer
+            } else {
+                Extremum::BasseMer
+            };
+            // On évite les doublons dus aux zéros situés pile entre deux tranches.
+            let doublon = resultat
+                .last()
+                .map(|e: &Evenement| (e.heure - z).abs() < 0.2)
+                .unwrap_or(false);
+            if !doublon {
+                resultat.push(Evenement { heure: z, hauteur: h, genre });
+            }
+        }
+        t = suivant;
+    }
+    resultat
+}
+
+/// Coefficient de marée simplifié : rapport de l'amplitude du jour à
+/// l'amplitude moyenne, multiplié par 100.
+pub fn coefficient(evenements: &[Evenement]) -> Option<u32> {
+    let pleines: Vec<f64> = evenements
+        .iter()
+        .filter(|e| e.genre == Extremum::PleineMer)
+        .map(|e| e.hauteur)
+        .collect();
+    let basses: Vec<f64> = evenements
+        .iter()
+        .filter(|e| e.genre == Extremum::BasseMer)
+        .map(|e| e.hauteur)
+        .collect();
+    if pleines.is_empty() || basses.is_empty() {
+        return None;
+    }
+    let moyenne = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let marnage = moyenne(&pleines) - moyenne(&basses);
+    let marnage_reference = 2.0 * COMPOSANTES[0].amplitude + 2.0 * COMPOSANTES[1].amplitude * 0.5;
+    Some(((marnage / marnage_reference) * 100.0).round().clamp(20.0, 120.0) as u32)
+}
+
+/// Regroupe les événements par jour pour un affichage de type annuaire.
+pub fn par_jour(evenements: &[Evenement]) -> BTreeMap<i64, Vec<Evenement>> {
+    let mut jours: BTreeMap<i64, Vec<Evenement>> = BTreeMap::new();
+    for e in evenements {
+        jours.entry((e.heure / 24.0).floor() as i64).or_default().push(*e);
+    }
+    jours
+}
+
+/// Indique si le passage du chenal est possible : le tirant d'eau du bateau
+/// plus une marge de sécurité doit rester sous la hauteur d'eau, sur toute la
+/// durée de la traversée.
+pub fn passage_possible(depart: f64, duree_h: f64, tirant: f64, marge: f64, seuil_chenal: f64) -> bool {
+    let n = ((duree_h * 60.0) / 5.0).ceil() as usize; // un point toutes les 5 min
+    (0..=n).all(|i| {
+        let t = depart + duree_h * (i as f64) / (n.max(1) as f64);
+        hauteur(t) - seuil_chenal >= tirant + marge
+    })
+}
+
+fn main() {
+    let evenements = extremums(0.0, 72.0);
+    println!("Marées de Saint-Vaast-des-Brumes (démonstration)\n");
+    for (jour, liste) in par_jour(&evenements) {
+        let coef = coefficient(&liste).map_or("n/d".to_string(), |c| c.to_string());
+        println!("Jour {} (coefficient {})", jour, coef);
+        for e in liste {
+            println!("  {}", e);
+        }
+    }
+
+    let ok = passage_possible(6.0, 1.5, 1.4, 0.5, 3.2);
+    println!(
+        "\nPassage du chenal à 6 h pour un tirant de 1,40 m : {}",
+        if ok { "possible" } else { "déconseillé" }
+    );
+    let _ = PI; // conservé pour d'éventuelles conversions en radians explicites
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_hauteur_reste_dans_des_bornes_raisonnables() {
+        let somme_max: f64 = COMPOSANTES.iter().map(|c| c.amplitude).sum();
+        for i in 0..1000 {
+            let h = hauteur(i as f64 * 0.37);
+            assert!(h <= NIVEAU_MOYEN + somme_max + 1e-9);
+            assert!(h >= NIVEAU_MOYEN - somme_max - 1e-9);
+        }
+    }
+
+    #[test]
+    fn deux_extremums_consecutifs_alternent() {
+        let ev = extremums(0.0, 48.0);
+        assert!(ev.len() >= 6);
+        for paire in ev.windows(2) {
+            assert_ne!(paire[0].genre, paire[1].genre);
+        }
+    }
+}

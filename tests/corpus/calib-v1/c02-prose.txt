@@ -1,0 +1,69 @@
+Cold Aisle
+
+At three in the morning the building made a sound like a very large animal breathing, and Odalys had stopped noticing it years ago. She noticed it now only because it had changed.
+
+She was standing in Hall C, Row 14, with a tablet in one hand and a thermos in the other, looking at a rack that wasn't doing anything wrong. The status lights along its face were a steady, indifferent green. The inlet thermometer on its door read nineteen degrees. Every number she could read said that everything was fine, and the breathing of the building said otherwise, because the pitch had dropped by a hair, as when a singer begins to flatten.
+
+"You hear it too," said a voice behind her, and she turned to find Wendell from the night shift, his reflective vest slightly crooked, a coil of fibre patch cable hanging off his shoulder like a bandolier.
+
+"I hear something," Odalys said.
+
+"Chiller three. Or four. Somewhere in the north plant." He frowned at the ceiling, where a great ribbed duct passed over the aisle and vanished into a wall. "Vibration monitor hasn't tripped."
+
+"The monitor's tuned for failure. We're hearing prelude."
+
+Wendell grunted, which she took as agreement. They had worked together for eleven years in a building that had grown around them like a coral reef, one hall at a time, and they had the shorthand of people who rarely needed to finish sentences.
+
+She walked the length of the aisle. At the far end a pair of glass doors led to the cold corridor, where the air handlers pushed their chilled breath through floor grilles and the whole space smelled faintly of ozone and warm dust, the smell of a million small fans. She pressed her palm against the glass. It was very slightly warmer than it should have been.
+
+"Wake Prakash," she said.
+
+"It's three."
+
+"I know what time it is."
+
+He went. She stayed. She had learned a long time ago that the first quarter hour of a problem is the only time you ever really see it, before the people and the procedures arrive and cover it in explanation. So she stood in the corridor and she looked. She looked at the floor tiles, where a faint condensation had begun to bloom around one grille, a dark spot the size of a coin. She looked at the cable trays overhead, ranks of yellow and blue and orange, each colour a promise made to someone. She looked at the tablet, which now showed what she already knew: a single, small deviation in the supply temperature of Loop B, a tenth of a degree, then two tenths, climbing so gently that no alarm would care for another forty minutes.
+
+Forty minutes. She did the arithmetic without wanting to. A hall of this size, at this load, with the doors shut and the heat of ten thousand processors pouring into a volume of air that was no longer being carried away fast enough, would cross the thermal limit in something like ninety minutes. The servers would throttle themselves first, politely, and then, one by one, in a cascade that she had once watched happen in a test and never wished to see for real, they would simply stop.
+
+Prakash arrived in a fleece with the logo of a long-forgotten conference, his hair flattened on one side. He carried his own laptop, because he did not trust the shared ones.
+
+"Talk to me," he said.
+
+"Loop B. The supply is drifting. Pump pressure looks normal. The valve positions look normal. Everything looks normal except the water, which is getting warmer."
+
+"Heat exchanger."
+
+"That's what I'd bet on."
+
+"Fouling?"
+
+"Not overnight. It's been fine all week." She hesitated. "The tower. The cooling tower was down for maintenance on Thursday. They said it was routine."
+
+Prakash looked at her for a long moment. Then he put his laptop on a rack-end shelf, opened it, and began typing with the speed of a man who has stopped being embarrassed by his own hunches. She read over his shoulder. A work order. A line item. *Basin cleaned, fill valve adjusted.*
+
+"Fill valve," she said.
+
+"If they set it a few degrees wrong, the tower's making up water at the wrong rate, and the wrong rate means the wrong chemistry, and the wrong chemistry on a hot night means..." He stopped. "Scale. A thin film on the plates. Enough to cost a tenth of a degree on the first night and a tenth more every hour."
+
+"That's not in the manual."
+
+"It's never in the manual. The manual describes the machine. It does not describe the people who touched it on Thursday."
+
+They moved the way people move when they have rehearsed something so often it has become muscle. Wendell took the doors and began propping them open to let the cold corridor share its air. Odalys rang the customer-facing desk and used the careful voice she kept for this: informing, not alarming, offering a window and a plan. Prakash started shifting load, quietly, from the hall in trouble to the two that were not, tenant by tenant, workloads migrating across the building's nervous system like shoals of fish veering from a shadow.
+
+There is a particular loneliness in these hours that she had never managed to explain to people outside the trade. It wasn't fear. It was closer to custody. Somewhere in the glowing rows were the photographs of a stranger's wedding, the hospital's scans, a small bakery's orders for the week, a university's thirty years of climate readings, all of it held in little magnetic and electric patterns, none of it hers, and all of it, for these hours, in her keeping. She did not think of it often. When she did, it felt like being asked to carry a bowl of water across a crowded room.
+
+By four the supply temperature had stopped climbing. By half past, with two of the chillers throttled up and the third switched to the backup loop, it began to fall, hesitantly, a tenth of a degree at a time, as though the water were making up its mind. The note of the building rose back to what it had been. Odalys closed her eyes and listened to it the way one listens to the breathing of a sleeping child, with an attention that is also a kind of relief.
+
+"We'll need someone out at the tower at dawn," Prakash said. "And a long conversation with the contractors."
+
+"Be kind," she said.
+
+"I'm always kind."
+
+"Be kind and be specific."
+
+He smiled, tiredly, and pulled his fleece around him. Wendell had found a stool somewhere and was sitting at the end of the aisle with the patch cable across his knees, looking at nothing, at the quiet green lights that would blink their small green blinks until morning and well beyond. No customer would know. The wedding photographs would remain where they were. The bakery would send its orders. In the report she would write at six, the incident would occupy four lines, under a heading that said only *Thermal excursion, contained*.
+
+She poured the last of the thermos into its cap and drank it cold. The corridor hummed around her. Somewhere above, in the dark and the ductwork, the great animal breathed, steady again, and she walked back down Row 14 to see whether anything else had changed.

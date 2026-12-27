@@ -1,0 +1,221 @@
+// app/src/main/java/org/fernbrook/tidelog/ui/tides/TideChartViewModel.kt
+//
+// View model for the tide chart screen of Tidelog, a small Android app that
+// shows tide predictions for a handful of harbours and lets the user pin
+// favourites. Data comes from a local Room database that a background worker
+// refreshes from a (fictional) harbour authority API.
+
+package org.fernbrook.tidelog.ui.tides
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** A single predicted high or low water. Heights are metres above chart datum. */
+data class TideExtreme(
+    val time: Instant,
+    val heightMetres: Double,
+    val isHigh: Boolean,
+)
+
+/** What the screen renders. Exactly one of these at a time. */
+sealed interface TideChartUiState {
+    data object Loading : TideChartUiState
+
+    data class Empty(val harbourName: String) : TideChartUiState
+
+    data class Failure(val message: String, val canRetry: Boolean) : TideChartUiState
+
+    data class Ready(
+        val harbourName: String,
+        val rows: List<TideRow>,
+        val nextEvent: NextEvent?,
+        val isPinned: Boolean,
+        val staleSince: Duration?,
+    ) : TideChartUiState
+}
+
+data class TideRow(
+    val dayLabel: String,
+    val clockLabel: String,
+    val heightLabel: String,
+    val isHigh: Boolean,
+)
+
+data class NextEvent(val label: String, val minutesAway: Long)
+
+interface TideRepository {
+    fun extremesFor(harbourId: String, from: Instant, to: Instant): kotlinx.coroutines.flow.Flow<List<TideExtreme>>
+    fun harbourName(harbourId: String): kotlinx.coroutines.flow.Flow<String?>
+    fun lastRefresh(harbourId: String): kotlinx.coroutines.flow.Flow<Instant?>
+    suspend fun refresh(harbourId: String)
+    suspend fun setPinned(harbourId: String, pinned: Boolean)
+    fun isPinned(harbourId: String): kotlinx.coroutines.flow.Flow<Boolean>
+}
+
+fun interface Clock {
+    fun now(): Instant
+}
+
+class TideChartViewModel(
+    private val repository: TideRepository,
+    private val clock: Clock,
+    private val zone: ZoneId,
+    savedState: SavedStateHandle,
+) : ViewModel() {
+
+    private val harbourId: String =
+        requireNotNull(savedState["harbourId"]) { "harbourId is a required navigation argument" }
+
+    /** How many days ahead the chart shows. The picker offers 1, 3 and 7. */
+    private val horizonDays = MutableStateFlow(savedState["horizon"] ?: 3)
+
+    private val refreshing = MutableStateFlow(false)
+    private val refreshError = MutableStateFlow<String?>(null)
+
+    private val dayFormatter = DateTimeFormatter.ofPattern("EEE d MMM")
+    private val clockFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val extremes = horizonDays.flatMapLatest { days ->
+        val start = clock.now().minus(Duration.ofHours(2)) // include the one just passed
+        val end = start.plus(Duration.ofDays(days.toLong()))
+        repository.extremesFor(harbourId, start, end)
+    }
+
+    val uiState: StateFlow<TideChartUiState> = combine(
+        extremes,
+        repository.harbourName(harbourId),
+        repository.isPinned(harbourId),
+        repository.lastRefresh(harbourId),
+        combine(refreshing, refreshError) { r, e -> r to e },
+    ) { list, name, pinned, refreshedAt, (isRefreshing, error) ->
+        val title = name ?: harbourId
+        when {
+            list.isEmpty() && isRefreshing -> TideChartUiState.Loading
+            list.isEmpty() && error != null -> TideChartUiState.Failure(error, canRetry = true)
+            list.isEmpty() -> TideChartUiState.Empty(title)
+            else -> buildReady(title, list, pinned, refreshedAt)
+        }
+    }
+        .catch { emit(TideChartUiState.Failure(it.message ?: "Unexpected error", canRetry = false)) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+            initialValue = TideChartUiState.Loading,
+        )
+
+    init {
+        // Refresh once on entry. The repository debounces so rapid re-entry is cheap.
+        refresh()
+    }
+
+    fun refresh() {
+        if (refreshing.value) return
+        viewModelScope.launch {
+            refreshing.value = true
+            refreshError.value = null
+            try {
+                repository.refresh(harbourId)
+            } catch (e: java.io.IOException) {
+                refreshError.value = "No connection. Showing saved predictions."
+            } finally {
+                refreshing.value = false
+            }
+        }
+    }
+
+    fun togglePinned() {
+        viewModelScope.launch {
+            val current = (uiState.value as? TideChartUiState.Ready)?.isPinned ?: return@launch
+            repository.setPinned(harbourId, !current)
+        }
+    }
+
+    fun setHorizon(days: Int) {
+        require(days in setOf(1, 3, 7)) { "unsupported horizon: $days" }
+        horizonDays.value = days
+    }
+
+    private fun buildReady(
+        title: String,
+        list: List<TideExtreme>,
+        pinned: Boolean,
+        refreshedAt: Instant?,
+    ): TideChartUiState.Ready {
+        val now = clock.now()
+        val rows = list.map { e ->
+            val local = ZonedDateTime.ofInstant(e.time, zone)
+            TideRow(
+                dayLabel = local.format(dayFormatter),
+                clockLabel = local.format(clockFormatter),
+                heightLabel = "%.1f m".format(e.heightMetres),
+                isHigh = e.isHigh,
+            )
+        }
+
+        val upcoming = list.firstOrNull { it.time.isAfter(now) }
+        val next = upcoming?.let {
+            val minutes = Duration.between(now, it.time).toMinutes()
+            NextEvent(
+                label = if (it.isHigh) "High water" else "Low water",
+                minutesAway = minutes,
+            )
+        }
+
+        // Predictions older than a day are still usable but worth flagging.
+        val stale = refreshedAt
+            ?.let { Duration.between(it, now) }
+            ?.takeIf { it > Duration.ofHours(24) }
+
+        return TideChartUiState.Ready(title, rows, next, pinned, stale)
+    }
+}
+
+/**
+ * Renders "in 2 h 5 min" style text. Kept as a top-level function so it can be
+ * unit tested without Android resources.
+ */
+fun describeMinutes(minutes: Long): String = when {
+    minutes < 1 -> "now"
+    minutes < 60 -> "in $minutes min"
+    minutes % 60 == 0L -> "in ${minutes / 60} h"
+    else -> "in ${minutes / 60} h ${minutes % 60} min"
+}
+
+/** Interpolates the water height between two extremes with a cosine curve. */
+fun heightAt(time: Instant, before: TideExtreme, after: TideExtreme): Double {
+    require(!after.time.isBefore(before.time)) { "extremes out of order" }
+    val span = Duration.between(before.time, after.time).toMillis().toDouble()
+    if (span == 0.0) return before.heightMetres
+    val t = Duration.between(before.time, time).toMillis().toDouble() / span
+    val phase = (1.0 - kotlin.math.cos(Math.PI * t.coerceIn(0.0, 1.0))) / 2.0
+    return before.heightMetres + (after.heightMetres - before.heightMetres) * phase
+}
+
+/** Rounds a height to the nearest tenth for display without locale surprises. */
+fun formatHeight(metres: Double): String =
+    String.format(java.util.Locale.ROOT, "%.1f m", Math.round(metres * 10) / 10.0)
+
+/** Splits a day's extremes into tidal range, used by the small badge on the chart. */
+fun tidalRange(extremes: List<TideExtreme>): Double? {
+    if (extremes.size < 2) return null
+    val highs = extremes.filter { it.isHigh }.maxOfOrNull { it.heightMetres } ?: return null
+    val lows = extremes.filter { !it.isHigh }.minOfOrNull { it.heightMetres } ?: return null
+    return highs - lows
+}

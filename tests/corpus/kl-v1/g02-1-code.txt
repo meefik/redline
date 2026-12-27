@@ -1,0 +1,345 @@
+-- audit_retention.sql
+-- Audit trail and row-level retention rules for PostgreSQL 14+.
+--
+-- Design notes:
+--   * One generic trigger function records INSERT/UPDATE/DELETE into
+--     audit.event, storing only the columns that changed on UPDATE.
+--   * Retention rules live in audit.retention_rule, keyed by table. A rule
+--     names a timestamp column, an interval, and an action (delete or
+--     anonymise). A legal hold on a row suspends every rule for that row.
+--   * Purging works in batches so row locks are held only briefly.
+--   * audit.event is append-only; a trigger refuses UPDATE and DELETE on it
+--     except from the role audit_janitor, which prunes by month partition.
+
+BEGIN;
+
+CREATE SCHEMA IF NOT EXISTS audit;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'audit_janitor') THEN
+        CREATE ROLE audit_janitor NOLOGIN;
+    END IF;
+END
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Tables
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE audit.event (
+    event_id     bigint GENERATED ALWAYS AS IDENTITY,
+    occurred_at  timestamptz NOT NULL DEFAULT clock_timestamp(),
+    txid         bigint      NOT NULL DEFAULT txid_current(),
+    actor        text        NOT NULL DEFAULT coalesce(
+                     nullif(current_setting('audit.actor', true), ''),
+                     session_user::text),
+    reason       text        NOT NULL DEFAULT coalesce(
+                     current_setting('audit.reason', true), ''),
+    schema_name  text        NOT NULL,
+    table_name   text        NOT NULL,
+    row_key      text        NOT NULL,
+    op           char(1)     NOT NULL CHECK (op IN ('I', 'U', 'D')),
+    old_data     jsonb,
+    new_data     jsonb,
+    PRIMARY KEY (event_id, occurred_at)
+) PARTITION BY RANGE (occurred_at);
+
+CREATE INDEX audit_event_row_idx
+    ON audit.event (schema_name, table_name, row_key, occurred_at DESC);
+
+CREATE TABLE audit.retention_rule (
+    rule_id        serial PRIMARY KEY,
+    schema_name    text     NOT NULL DEFAULT 'public',
+    table_name     text     NOT NULL,
+    clock_column   text     NOT NULL,
+    keep_for       interval NOT NULL CHECK (keep_for >= interval '1 day'),
+    action         text     NOT NULL CHECK (action IN ('delete', 'anonymise')),
+    anonymise_cols text[]   NOT NULL DEFAULT '{}',
+    hold_column    text     NOT NULL DEFAULT 'legal_hold',
+    batch_size     integer  NOT NULL DEFAULT 500 CHECK (batch_size BETWEEN 1 AND 50000),
+    enabled        boolean  NOT NULL DEFAULT true,
+    UNIQUE (schema_name, table_name),
+    CHECK (action <> 'anonymise' OR cardinality(anonymise_cols) > 0)
+);
+
+CREATE TABLE audit.purge_log (
+    run_id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    started_at  timestamptz NOT NULL DEFAULT now(),
+    finished_at timestamptz,
+    rule_id     integer NOT NULL REFERENCES audit.retention_rule,
+    rows_acted  bigint  NOT NULL DEFAULT 0,
+    rows_held   bigint  NOT NULL DEFAULT 0,
+    note        text
+);
+
+-- ---------------------------------------------------------------------------
+-- Partition management
+-- ---------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION audit.ensure_partition(p_month date)
+RETURNS text
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_start date := date_trunc('month', p_month)::date;
+    v_end   date := (date_trunc('month', p_month) + interval '1 month')::date;
+    v_name  text := format('event_%s', to_char(v_start, 'YYYY_MM'));
+BEGIN
+    IF to_regclass(format('audit.%I', v_name)) IS NULL THEN
+        EXECUTE format(
+            'CREATE TABLE audit.%I PARTITION OF audit.event FOR VALUES FROM (%L) TO (%L)',
+            v_name, v_start, v_end);
+    END IF;
+    RETURN v_name;
+END;
+$$;
+
+SELECT audit.ensure_partition(current_date);
+SELECT audit.ensure_partition((current_date + interval '1 month')::date);
+
+CREATE OR REPLACE FUNCTION audit.drop_old_partitions(p_keep interval)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, audit
+AS $$
+DECLARE
+    r       record;
+    v_count integer := 0;
+    v_limit date := date_trunc('month', now() - p_keep)::date;
+BEGIN
+    FOR r IN
+        SELECT c.relname,
+               to_date(substring(c.relname FROM '(\d{4}_\d{2})$'), 'YYYY_MM') AS month_start
+        FROM   pg_inherits i
+        JOIN   pg_class c ON c.oid = i.inhrelid
+        WHERE  i.inhparent = 'audit.event'::regclass
+    LOOP
+        IF r.month_start < v_limit THEN
+            EXECUTE format('ALTER TABLE audit.event DETACH PARTITION audit.%I', r.relname);
+            EXECUTE format('DROP TABLE audit.%I', r.relname);
+            v_count := v_count + 1;
+        END IF;
+    END LOOP;
+    RETURN v_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION audit.drop_old_partitions(interval) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION audit.drop_old_partitions(interval) TO audit_janitor;
+
+-- ---------------------------------------------------------------------------
+-- Append-only guard
+-- ---------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION audit.refuse_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'audit.event is append-only (% attempted by %)', TG_OP, session_user
+        USING ERRCODE = 'insufficient_privilege',
+              HINT = 'Old data is removed by dropping whole month partitions.';
+END;
+$$;
+
+CREATE TRIGGER event_no_update
+    BEFORE UPDATE OR DELETE ON audit.event
+    FOR EACH ROW EXECUTE FUNCTION audit.refuse_mutation();
+
+-- ---------------------------------------------------------------------------
+-- The generic row trigger
+-- ---------------------------------------------------------------------------
+
+-- Returns the keys of j_new whose values differ from j_old, as a jsonb object
+-- holding the *new* values. Keys that vanish are reported as null.
+CREATE OR REPLACE FUNCTION audit.jsonb_diff(j_old jsonb, j_new jsonb)
+RETURNS jsonb
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT coalesce(jsonb_object_agg(k, j_new -> k), '{}'::jsonb)
+    FROM (
+        SELECT k
+        FROM   jsonb_object_keys(j_new || j_old) AS k
+        WHERE  (j_old -> k) IS DISTINCT FROM (j_new -> k)
+    ) d;
+$$;
+
+CREATE OR REPLACE FUNCTION audit.log_change()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, audit
+AS $$
+DECLARE
+    v_key_cols text[] := TG_ARGV;
+    v_old      jsonb;
+    v_new      jsonb;
+    v_row      jsonb;
+    v_key      text;
+BEGIN
+    IF TG_LEVEL <> 'ROW' THEN
+        RAISE EXCEPTION 'audit.log_change must be a row-level trigger';
+    END IF;
+
+    IF TG_OP = 'INSERT' THEN
+        v_new := to_jsonb(NEW);
+        v_row := v_new;
+    ELSIF TG_OP = 'UPDATE' THEN
+        v_old := to_jsonb(OLD);
+        v_new := to_jsonb(NEW);
+        v_row := v_new;
+        IF v_old = v_new THEN
+            RETURN NEW;                 -- no-op updates leave no trace
+        END IF;
+        v_old := (SELECT jsonb_object_agg(k, v_old -> k)
+                  FROM   jsonb_object_keys(audit.jsonb_diff(v_old, v_new)) AS k);
+        v_new := audit.jsonb_diff(to_jsonb(OLD), v_new);
+    ELSE
+        v_old := to_jsonb(OLD);
+        v_row := v_old;
+    END IF;
+
+    IF cardinality(v_key_cols) = 0 THEN
+        v_key_cols := ARRAY['id'];
+    END IF;
+
+    SELECT string_agg(coalesce(v_row ->> c, '<null>'), '|' ORDER BY ord)
+    INTO   v_key
+    FROM   unnest(v_key_cols) WITH ORDINALITY AS u(c, ord);
+
+    INSERT INTO audit.event (schema_name, table_name, row_key, op, old_data, new_data)
+    VALUES (TG_TABLE_SCHEMA, TG_TABLE_NAME, v_key, left(TG_OP, 1), v_old, v_new);
+
+    RETURN coalesce(NEW, OLD);
+END;
+$$;
+
+-- Attach the trigger to a table; pass the primary key columns.
+CREATE OR REPLACE PROCEDURE audit.watch(p_table regclass, VARIADIC p_key text[] DEFAULT ARRAY['id'])
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_args text;
+BEGIN
+    SELECT string_agg(quote_literal(k), ', ') INTO v_args FROM unnest(p_key) AS k;
+    EXECUTE format('DROP TRIGGER IF EXISTS audit_row ON %s', p_table);
+    EXECUTE format(
+        'CREATE TRIGGER audit_row AFTER INSERT OR UPDATE OR DELETE ON %s
+         FOR EACH ROW EXECUTE FUNCTION audit.log_change(%s)', p_table, v_args);
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Retention
+-- ---------------------------------------------------------------------------
+
+-- Applies one rule. Rows with the hold column true are counted, never touched.
+-- Each batch is its own sub-transaction via the exception block so that a
+-- failure on one batch is logged and does not undo the earlier ones.
+CREATE OR REPLACE FUNCTION audit.apply_rule(p_rule_id integer, p_max_batches integer DEFAULT 200)
+RETURNS audit.purge_log
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_rule  audit.retention_rule;
+    v_log   audit.purge_log;
+    v_rel   text;
+    v_cutoff timestamptz;
+    v_sql   text;
+    v_set   text;
+    v_n     bigint;
+    v_batch integer := 0;
+BEGIN
+    SELECT * INTO v_rule FROM audit.retention_rule WHERE rule_id = p_rule_id AND enabled;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'retention rule % does not exist or is disabled', p_rule_id;
+    END IF;
+
+    v_rel    := format('%I.%I', v_rule.schema_name, v_rule.table_name);
+    v_cutoff := now() - v_rule.keep_for;
+
+    INSERT INTO audit.purge_log (rule_id) VALUES (v_rule.rule_id) RETURNING * INTO v_log;
+
+    EXECUTE format('SELECT count(*) FROM %s WHERE %I < $1 AND %I',
+                   v_rel, v_rule.clock_column, v_rule.hold_column)
+    INTO v_log.rows_held USING v_cutoff;
+
+    IF v_rule.action = 'delete' THEN
+        v_sql := format(
+            'WITH victims AS (
+                 SELECT ctid FROM %1$s
+                 WHERE  %2$I < $1 AND NOT %3$I
+                 LIMIT  $2
+                 FOR UPDATE SKIP LOCKED)
+             DELETE FROM %1$s t USING victims v WHERE t.ctid = v.ctid',
+            v_rel, v_rule.clock_column, v_rule.hold_column);
+    ELSE
+        SELECT string_agg(format('%I = NULL', c), ', ') INTO v_set
+        FROM   unnest(v_rule.anonymise_cols) AS c;
+        v_sql := format(
+            'WITH victims AS (
+                 SELECT ctid FROM %1$s
+                 WHERE  %2$I < $1 AND NOT %3$I AND (%4$s)
+                 LIMIT  $2
+                 FOR UPDATE SKIP LOCKED)
+             UPDATE %1$s t SET %5$s FROM victims v WHERE t.ctid = v.ctid',
+            v_rel, v_rule.clock_column, v_rule.hold_column,
+            (SELECT string_agg(format('%I IS NOT NULL', c), ' OR ')
+             FROM unnest(v_rule.anonymise_cols) AS c),
+            v_set);
+    END IF;
+
+    PERFORM set_config('audit.actor', 'retention-job', true);
+    PERFORM set_config('audit.reason', format('rule %s', v_rule.rule_id), true);
+
+    LOOP
+        EXIT WHEN v_batch >= p_max_batches;
+        BEGIN
+            EXECUTE v_sql USING v_cutoff, v_rule.batch_size;
+            GET DIAGNOSTICS v_n = ROW_COUNT;
+        EXCEPTION WHEN OTHERS THEN
+            v_log.note := format('batch %s failed: %s (%s)', v_batch + 1, SQLERRM, SQLSTATE);
+            EXIT;
+        END;
+        EXIT WHEN v_n = 0;
+        v_log.rows_acted := v_log.rows_acted + v_n;
+        v_batch := v_batch + 1;
+    END LOOP;
+
+    UPDATE audit.purge_log
+    SET    finished_at = clock_timestamp(),
+           rows_acted  = v_log.rows_acted,
+           rows_held   = v_log.rows_held,
+           note        = coalesce(v_log.note,
+                           CASE WHEN v_batch >= p_max_batches THEN 'stopped at batch limit' END)
+    WHERE  run_id = v_log.run_id
+    RETURNING * INTO v_log;
+
+    RETURN v_log;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION audit.run_all_rules()
+RETURNS TABLE (rule_id integer, tbl text, acted bigint, held bigint, note text)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    r audit.retention_rule;
+    l audit.purge_log;
+BEGIN
+    FOR r IN SELECT * FROM audit.retention_rule WHERE enabled ORDER BY rule_id LOOP
+        l := audit.apply_rule(r.rule_id);
+        rule_id := r.rule_id;
+        tbl     := format('%s.%s', r.schema_name, r.table_name);
+        acted   := l.rows_acted;
+        held    := l.rows_held;
+        note    := l.note;
+        RETURN NEXT;
+    END LOOP;
+END;
+$$;
+
+COMMIT;

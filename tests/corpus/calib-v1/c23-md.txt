@@ -1,0 +1,166 @@
+# Guia prático: horta em varanda de apartamento, do zero à primeira colheita
+
+*Material do projeto comunitário "Verde no Alto", Belo Horizonte. Versão 2.3, revisada no outono.*
+
+Este guia nasceu de perguntas repetidas nas oficinas que fazemos aos sábados no centro cultural do bairro. Quase todo mundo chega com a mesma dúvida: "Dá mesmo para plantar comida num apartamento sem quintal?". Dá. Não vai alimentar uma família inteira, mas uma boa varanda produz temperos, folhas, alguns tomates e muita satisfação. Abaixo você encontra o passo a passo que usamos nas nossas varandas, com as correções que fomos fazendo ao longo dos anos.
+
+## Sumário
+
+1. Antes de começar: sol, vento e peso
+2. Recipientes e substrato
+3. O que plantar primeiro
+4. Calendário de plantio
+5. Rega e adubação
+6. Pragas comuns e o que fazer
+7. Compostagem na cozinha
+8. Planilha de acompanhamento
+9. Perguntas frequentes
+
+## 1. Antes de começar: sol, vento e peso
+
+Antes de comprar qualquer vaso, passe um dia observando a varanda. Anote a que horas o sol entra e a que horas sai. Isso decide tudo o que vem depois.
+
+| Horas de sol direto | Classificação | O que costuma dar certo |
+|---|---|---|
+| menos de 3 | sombra | hortelã, salsinha, cebolinha, couve em pequena escala |
+| de 3 a 5 | meia-sombra | alface, rúcula, coentro, manjericão |
+| 6 ou mais | sol pleno | tomate-cereja, pimentas, alecrim, orégano, cenoura |
+
+Também confira três pontos que costumam ser esquecidos:
+
+- **Vento.** Em andares altos, o vento resseca o substrato e quebra caules finos. Use um anteparo (tela, bambu) do lado mais exposto.
+- **Peso.** Um vaso de 20 litros com terra molhada passa de 25 kg. Veja com o síndico ou no regulamento do prédio qual é a carga permitida e distribua os vasos perto das paredes.
+- **Escoamento.** A água que sai dos vasos não pode escorrer para a varanda do vizinho de baixo. Use pratos com bom tamanho ou bandejas com cascalho.
+
+## 2. Recipientes e substrato
+
+Quase tudo serve de vaso, desde que tenha furos no fundo: baldes de tinta lavados, caixotes de feira forrados com manta, garrafões de água cortados, jardineiras de PVC. O que importa é o volume.
+
+| Planta | Volume mínimo por planta |
+|---|---|
+| Temperos de folha (salsa, cebolinha) | 3 litros |
+| Alface, rúcula | 4 litros |
+| Pimenta, manjericão | 8 litros |
+| Tomate-cereja | 15 a 20 litros |
+
+### Receita de substrato
+
+A terra de jardim pura compacta e vira uma pedra no vaso. Nossa mistura-padrão, em partes iguais de volume:
+
+```text
+1 parte de terra vegetal peneirada
+1 parte de composto orgânico (húmus de minhoca ou composto caseiro)
+1 parte de material drenante (fibra de coco, casca de arroz carbonizada ou areia grossa)
+```
+
+Misture tudo num balde grande, umedeça de leve e deixe descansar dois dias antes de plantar. Se tiver cheiro de azedo, o composto ainda não está curado: espere mais uma semana.
+
+> **Dica:** No fundo do vaso, coloque uma camada de 2 cm de argila expandida ou de pedrinhas e cubra com um pedaço de manta de drenagem. Isso evita que a terra entupa os furos.
+
+## 3. O que plantar primeiro
+
+Quem começa com muitas espécies difíceis costuma desanimar no segundo mês. Recomendamos esta ordem:
+
+1. **Cebolinha e salsa**, que perdoam falhas de rega.
+2. **Hortelã**, sempre em vaso separado (ela se espalha e sufoca as vizinhas).
+3. **Alface e rúcula**, de ciclo curto: da semente à mesa em cerca de 40 dias.
+4. **Manjericão**, que adora calor e dá satisfação rápida.
+5. **Tomate-cereja**, só depois de você ter pegado o jeito da rega.
+
+## 4. Calendário de plantio
+
+Para a região Sudeste, com clima de altitude, usamos este quadro. Em outras regiões, ajuste conforme a temperatura local.
+
+| Mês | Semear ou plantar |
+|---|---|
+| Janeiro a fevereiro | manjericão, tomate-cereja (mudas), cebolinha |
+| Março a abril | alface, rúcula, coentro, salsa |
+| Maio a julho | couve, cenoura, ervilha-torta, hortelã |
+| Agosto a setembro | tomate-cereja (sementeira), pimentas, manjericão |
+| Outubro a dezembro | alface de verão, feijão-de-corda, quiabo-anão |
+
+## 5. Rega e adubação
+
+O erro número um é o excesso de água, e não a falta. Antes de regar, enfie o dedo 2 cm na terra: se estiver úmida, espere. Em dias quentes e ventosos, regue de manhã cedo; no inverno, prefira o fim da manhã, para que as folhas sequem antes da noite.
+
+Uma rotina simples de adubação:
+
+- A cada 15 dias, uma colher de sopa de composto na superfície, sem encostar no caule.
+- A cada 30 dias, uma rega com **biofertilizante** caseiro diluído (veja abaixo).
+- Para tomate e pimenta, uma colher de chá de farinha de ossos na floração.
+
+Biofertilizante caseiro simples:
+
+```text
+Em um balde com tampa:
+  - 10 litros de água sem cloro (deixe a da torneira descansar um dia)
+  - 1 kg de esterco curado ou composto maduro
+  - 1 colher de sopa de açúcar mascavo
+Deixe fermentar 7 dias, mexendo uma vez por dia. Coe e dilua 1 para 10 antes de usar.
+```
+
+## 6. Pragas comuns e o que fazer
+
+| Sintoma | Provável causa | Solução inicial |
+|---|---|---|
+| Folhas com furinhos e fezes pretas | lagarta | catar à mão à noite |
+| Brotos cobertos de pontinhos verdes | pulgão | jato de água, depois calda de sabão neutro |
+| Teia fina e folhas amareladas | ácaro | aumentar a umidade, lavar as folhas |
+| Mofo branco nas folhas | oídio | cortar folhas atingidas, borrifar solução de bicarbonato (1 colher de chá por litro) |
+| Mudas tombadas rente à terra | fungo do solo | reduzir a rega, trocar o substrato |
+
+Evite inseticidas comprados em lojas sem receita: na varanda, a fumaça e o vapor ficam perto de você, de crianças e de animais.
+
+## 7. Compostagem na cozinha
+
+Uma minhocário de três caixas empilháveis cabe debaixo da pia e não cheira, se for bem cuidado.
+
+1. Na caixa de cima, coloque cascas, borra de café e folhas secas, sempre cobrindo com serragem ou papel picado.
+2. Evite carne, laticínios, óleo e cítricos em excesso.
+3. Quando a primeira caixa encher, passe as minhocas para a seguinte (elas sobem sozinhas atrás do alimento fresco).
+4. O húmus escuro e solto da caixa de baixo é adubo de primeira. Colete o "chorume" pela torneirinha e dilua em 1 para 10 para regar.
+
+## 8. Planilha de acompanhamento
+
+Anotar ajuda muito a entender o que deu certo. Modelo simples:
+
+| Data | Planta | Vaso (L) | Observação | Ação |
+|---|---|---|---|---|
+| 04/03 | alface crespa | 4 | semeadura | coberta com 0,5 cm de substrato |
+| 18/03 | alface crespa | 4 | 3 folhas verdadeiras | desbaste para 2 plantas |
+| 29/04 | tomate-cereja | 18 | primeiros cachos | tutor de bambu e adubação |
+
+## 9. Perguntas frequentes
+
+**Posso usar a água da máquina de lavar?** Não. O sabão e o amaciante prejudicam as raízes.
+
+**A planta murchou de tarde, mas a terra está úmida. E agora?** Provavelmente o calor da tarde; veja se ela se recupera à noite. Se não, pode ser apodrecimento por excesso de água.
+
+**Quanto tempo leva a primeira colheita de tomate?** Entre 80 e 100 dias depois do transplante das mudas.
+
+**Dá para fazer tudo isso com pouco dinheiro?** Dá. Na oficina de abril trocamos mudas e sementes entre os participantes, e dois terços do material saiu de reaproveitamento.
+
+Se você montar a sua horta, mande uma foto para o grupo do projeto. A gente adora ver cada vaso novo cheio de folhas.
+
+## Anexo: colheita e uso na cozinha
+
+Colher no ponto certo faz diferença no sabor e na produção. Algumas regras que aprendemos na prática:
+
+- **Folhas (alface, rúcula, couve):** colha as folhas externas primeiro, deixando o miolo crescer. Faça isso de manhã, quando estão mais firmes.
+- **Temperos (salsa, cebolinha, hortelã):** corte sempre a um dedo acima da base. A planta rebrota e rende por meses.
+- **Tomate-cereja:** colha quando estiver totalmente vermelho e se soltar fácil do cacho. Tomate colhido verde nunca fica tão doce.
+- **Pimentas:** use tesoura, para não arrancar o galho junto. Lave as mãos depois, antes de tocar nos olhos.
+
+### Uma receita para o primeiro prato da horta
+
+```text
+Salada morna de folhas com tomate-cereja
+  - 2 punhados de folhas variadas (alface, rúcula, couve fatiada fina)
+  - 10 tomates-cereja cortados ao meio
+  - 1 colher de sopa de azeite e 1 de vinagre de maçã
+  - sal, pimenta e folhas de manjericão rasgadas na hora
+Refogue o tomate por 2 minutos no azeite, desligue o fogo, junte as folhas
+e o vinagre, mexa e sirva em seguida.
+```
+
+Quando a primeira salada vier toda da sua varanda, você vai entender por que gente que nunca tinha plantado nada vira, de repente, entusiasta de composto.

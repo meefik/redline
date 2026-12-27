@@ -1,0 +1,227 @@
+// Sistema de controle de entregas da Cooperativa Raízes do Cerrado (Goiás).
+//
+// Este arquivo reúne o núcleo do cálculo de frete e do agrupamento de pedidos
+// por rota. A cooperativa reúne pequenos produtores de pequi, mel, farinha de
+// mandioca e queijo artesanal, e entrega em feiras de cidades vizinhas
+// duas vezes por semana. Os valores e nomes abaixo são todos fictícios.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace RaizesDoCerrado.Entregas
+{
+    /// <summary>
+    /// Categorias de produto. A categoria define o cuidado no transporte
+    /// (refrigeração, fragilidade) e, por consequência, o adicional de frete.
+    /// </summary>
+    public enum CategoriaProduto
+    {
+        Seco,
+        Frasco,
+        Refrigerado,
+        Perecivel
+    }
+
+    /// <summary>Um item de um pedido: produto, quantidade e peso unitário em quilos.</summary>
+    public sealed record ItemPedido(string Descricao, CategoriaProduto Categoria, int Quantidade, decimal PesoUnitarioKg)
+    {
+        public decimal PesoTotalKg => Quantidade * PesoUnitarioKg;
+    }
+
+    /// <summary>Pedido de um cliente (feirante, mercadinho ou restaurante).</summary>
+    public sealed class Pedido
+    {
+        public int Numero { get; }
+        public string Cliente { get; }
+        public string Cidade { get; }
+        public DateOnly DataEntrega { get; }
+        public IReadOnlyList<ItemPedido> Itens { get; }
+
+        public Pedido(int numero, string cliente, string cidade, DateOnly dataEntrega, IEnumerable<ItemPedido> itens)
+        {
+            if (string.IsNullOrWhiteSpace(cliente))
+                throw new ArgumentException("O nome do cliente é obrigatório.", nameof(cliente));
+            var lista = itens?.ToList() ?? throw new ArgumentNullException(nameof(itens));
+            if (lista.Count == 0)
+                throw new ArgumentException("Um pedido precisa de pelo menos um item.", nameof(itens));
+
+            Numero = numero;
+            Cliente = cliente.Trim();
+            Cidade = cidade.Trim();
+            DataEntrega = dataEntrega;
+            Itens = lista;
+        }
+
+        public decimal PesoTotalKg => Itens.Sum(i => i.PesoTotalKg);
+
+        public bool PrecisaDeFrio =>
+            Itens.Any(i => i.Categoria is CategoriaProduto.Refrigerado or CategoriaProduto.Perecivel);
+    }
+
+    /// <summary>Uma rota diária, com a distância total em quilômetros e as cidades atendidas.</summary>
+    public sealed class Rota
+    {
+        public string Nome { get; init; } = "";
+        public decimal DistanciaKm { get; init; }
+        public IReadOnlyList<string> Cidades { get; init; } = Array.Empty<string>();
+        public bool TemCaminhaoFrigorifico { get; init; }
+    }
+
+    /// <summary>
+    /// Tabela de preços. Mantida em um único lugar para que a diretoria possa
+    /// revisar os valores sem procurar números espalhados pelo código.
+    /// </summary>
+    public static class TabelaDeFrete
+    {
+        public const decimal ValorBasePorKm = 1.85m;
+        public const decimal ValorPorKg = 0.42m;
+        public const decimal AdicionalFrioPercentual = 0.18m;
+        public const decimal DescontoCooperadoPercentual = 0.10m;
+        public const decimal FreteMinimo = 28.00m;
+        public const decimal PesoParaDescontoVolumeKg = 150m;
+
+        public static decimal AdicionalPorCategoria(CategoriaProduto categoria) => categoria switch
+        {
+            CategoriaProduto.Seco => 0m,
+            CategoriaProduto.Frasco => 0.05m,
+            CategoriaProduto.Refrigerado => 0.12m,
+            CategoriaProduto.Perecivel => 0.20m,
+            _ => throw new ArgumentOutOfRangeException(nameof(categoria), categoria, "Categoria desconhecida.")
+        };
+    }
+
+    /// <summary>Resultado detalhado de um cálculo de frete, para mostrar ao cliente linha por linha.</summary>
+    public sealed class DetalheFrete
+    {
+        public decimal Base { get; set; }
+        public decimal PorPeso { get; set; }
+        public decimal Adicionais { get; set; }
+        public decimal Descontos { get; set; }
+        public decimal Total => Math.Max(TabelaDeFrete.FreteMinimo, Base + PorPeso + Adicionais - Descontos);
+
+        public override string ToString()
+        {
+            var pt = new CultureInfo("pt-BR");
+            var sb = new StringBuilder();
+            sb.AppendLine($"  Distância:   {Base.ToString("C", pt)}");
+            sb.AppendLine($"  Peso:        {PorPeso.ToString("C", pt)}");
+            sb.AppendLine($"  Adicionais:  {Adicionais.ToString("C", pt)}");
+            sb.AppendLine($"  Descontos:  -{Descontos.ToString("C", pt)}");
+            sb.Append($"  TOTAL:       {Total.ToString("C", pt)}");
+            return sb.ToString();
+        }
+    }
+
+    public class CalculadoraDeFrete
+    {
+        /// <summary>
+        /// Calcula o frete de um pedido em uma rota. O frete é dividido entre os
+        /// pedidos da mesma cidade proporcionalmente ao peso; aqui calculamos a
+        /// parte do pedido, dado o número de pedidos que dividem o trecho.
+        /// </summary>
+        public DetalheFrete Calcular(Pedido pedido, Rota rota, int pedidosNoTrecho, bool clienteCooperado)
+        {
+            if (pedido.PrecisaDeFrio && !rota.TemCaminhaoFrigorifico)
+                throw new InvalidOperationException(
+                    $"O pedido {pedido.Numero} contém itens refrigerados, mas a rota \"{rota.Nome}\" não tem caminhão frigorífico.");
+            if (pedidosNoTrecho < 1)
+                throw new ArgumentOutOfRangeException(nameof(pedidosNoTrecho), "Deve haver ao menos um pedido no trecho.");
+
+            var detalhe = new DetalheFrete
+            {
+                Base = Arredondar(rota.DistanciaKm * TabelaDeFrete.ValorBasePorKm / pedidosNoTrecho),
+                PorPeso = Arredondar(pedido.PesoTotalKg * TabelaDeFrete.ValorPorKg)
+            };
+
+            // O adicional por categoria incide sobre o valor por peso de cada item.
+            foreach (var item in pedido.Itens)
+            {
+                var valorItem = item.PesoTotalKg * TabelaDeFrete.ValorPorKg;
+                detalhe.Adicionais += valorItem * TabelaDeFrete.AdicionalPorCategoria(item.Categoria);
+            }
+            if (pedido.PrecisaDeFrio)
+                detalhe.Adicionais += (detalhe.Base + detalhe.PorPeso) * TabelaDeFrete.AdicionalFrioPercentual;
+            detalhe.Adicionais = Arredondar(detalhe.Adicionais);
+
+            var subtotal = detalhe.Base + detalhe.PorPeso + detalhe.Adicionais;
+            if (clienteCooperado)
+                detalhe.Descontos += subtotal * TabelaDeFrete.DescontoCooperadoPercentual;
+            if (pedido.PesoTotalKg >= TabelaDeFrete.PesoParaDescontoVolumeKg)
+                detalhe.Descontos += subtotal * 0.05m; // desconto de volume, cumulativo
+            detalhe.Descontos = Arredondar(detalhe.Descontos);
+
+            return detalhe;
+        }
+
+        // Arredondamento "para longe do zero", como no comprovante impresso.
+        private static decimal Arredondar(decimal valor) =>
+            Math.Round(valor, 2, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>Agrupa pedidos por cidade e data, que é a unidade de uma parada do caminhão.</summary>
+    public static class Agrupador
+    {
+        public static IEnumerable<IGrouping<(DateOnly Data, string Cidade), Pedido>> PorParada(IEnumerable<Pedido> pedidos) =>
+            pedidos
+                .OrderBy(p => p.DataEntrega)
+                .ThenBy(p => p.Cidade, StringComparer.Create(new CultureInfo("pt-BR"), ignoreCase: true))
+                .GroupBy(p => (p.DataEntrega, p.Cidade));
+    }
+
+    public static class Programa
+    {
+        public static void Main()
+        {
+            var terca = new DateOnly(2025, 6, 10);
+            var pedidos = new List<Pedido>
+            {
+                new(1041, "Feira do Povo de Pirenópolis", "Pirenópolis", terca, new[]
+                {
+                    new ItemPedido("Mel de aroeira 500 g", CategoriaProduto.Frasco, 36, 0.7m),
+                    new ItemPedido("Farinha de mandioca 1 kg", CategoriaProduto.Seco, 40, 1.0m)
+                }),
+                new(1042, "Mercadinho da Dona Zilda", "Pirenópolis", terca, new[]
+                {
+                    new ItemPedido("Queijo curado 800 g", CategoriaProduto.Refrigerado, 12, 0.8m),
+                    new ItemPedido("Polpa de pequi 400 g", CategoriaProduto.Perecivel, 30, 0.45m)
+                }),
+                new(1043, "Restaurante Sabor da Terra", "Corumbá de Goiás", terca, new[]
+                {
+                    new ItemPedido("Óleo de pequi 250 ml", CategoriaProduto.Frasco, 24, 0.3m)
+                })
+            };
+
+            var rota = new Rota
+            {
+                Nome = "Rota Oeste (terças)",
+                DistanciaKm = 138m,
+                Cidades = new[] { "Pirenópolis", "Corumbá de Goiás" },
+                TemCaminhaoFrigorifico = true
+            };
+
+            var calculadora = new CalculadoraDeFrete();
+            foreach (var parada in Agrupador.PorParada(pedidos))
+            {
+                Console.WriteLine($"Parada: {parada.Key.Cidade} em {parada.Key.Data:dd/MM/yyyy}");
+                var quantidade = parada.Count();
+                foreach (var pedido in parada)
+                {
+                    var cooperado = pedido.Cliente.Contains("Feira", StringComparison.OrdinalIgnoreCase);
+                    Console.WriteLine($" Pedido {pedido.Numero} - {pedido.Cliente} ({pedido.PesoTotalKg:0.0} kg)");
+                    try
+                    {
+                        Console.WriteLine(calculadora.Calcular(pedido, rota, quantidade, cooperado));
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        Console.WriteLine($"  Não foi possível calcular: {ex.Message}");
+                    }
+                }
+                Console.WriteLine();
+            }
+        }
+    }
+}

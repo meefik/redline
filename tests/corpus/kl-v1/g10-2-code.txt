@@ -1,0 +1,230 @@
+#!/usr/bin/env Rscript
+# dose_response.R
+#
+# Analysis of an invented cell-viability experiment: three compounds
+# (the made-up kinase inhibitors "ZT-41", "ZT-58" and "marlene-9") were applied
+# to a luminescent reporter line in a 384-well plate, eight concentrations in
+# triplicate, one vehicle column per compound.  The script
+#   1. simulates the plate (so the example is self-contained and reproducible),
+#   2. normalises to vehicle and to a full-kill control,
+#   3. fits a four-parameter logistic (4PL) curve per compound with nls(),
+#      falling back to a derivative-free optimiser when nls fails to converge,
+#   4. compares 3-parameter and 4-parameter fits with an F test and AIC,
+#   5. bootstraps residuals for a confidence interval on the IC50,
+#   6. tests whether two IC50 values differ using the log-scale estimates.
+# Only base R and the stats package are used.
+
+set.seed(20260514)
+
+## ---------------------------------------------------------------- design ----
+
+compounds <- c("ZT-41", "ZT-58", "marlene-9")
+# True parameters used for simulation: bottom, top, log10(IC50 in uM), Hill.
+truth <- list(
+  "ZT-41"     = c(bottom = 0.06, top = 1.00, logic50 = -1.35, hill = 1.20),
+  "ZT-58"     = c(bottom = 0.18, top = 0.97, logic50 = -0.40, hill = 0.80),
+  "marlene-9" = c(bottom = 0.02, top = 1.03, logic50 =  0.95, hill = 2.40)
+)
+conc_um <- 10^seq(-3, 1.5, length.out = 8)   # 0.001 to ~31.6 uM, half-log steps
+n_rep   <- 3
+noise_sd <- 0.045                            # additive, on the normalised scale
+
+four_pl <- function(logc, bottom, top, logic50, hill) {
+  bottom + (top - bottom) / (1 + 10^((logic50 - logc) * hill))
+}
+
+simulate_plate <- function() {
+  rows <- list()
+  for (cmpd in compounds) {
+    p <- truth[[cmpd]]
+    logc <- rep(log10(conc_um), each = n_rep)
+    mu <- four_pl(logc, p["bottom"], p["top"], p["logic50"], p["hill"])
+    # Multiplicative plate-position effect: wells near the edge read about 4%
+    # low, a nuisance that the replicates partly average out.
+    edge <- rep(c(0.96, 1.00, 1.00), times = length(conc_um))
+    lum <- 52000 * mu * edge + rnorm(length(mu), 0, 52000 * noise_sd)
+    rows[[cmpd]] <- data.frame(compound = cmpd, conc = rep(conc_um, each = n_rep),
+                               lum = lum, stringsAsFactors = FALSE)
+    vehicle <- data.frame(compound = cmpd, conc = 0,
+                          lum = rnorm(6, 52000, 52000 * noise_sd),
+                          stringsAsFactors = FALSE)
+    rows[[paste0(cmpd, "_veh")]] <- vehicle
+  }
+  do.call(rbind, rows)
+}
+
+plate <- simulate_plate()
+full_kill <- rnorm(12, 1800, 260)  # staurosporine wells, raw luminescence
+
+## ---------------------------------------------------------- normalisation ----
+
+# Percent viability: 0 = full kill, 1 = vehicle mean for the same compound.
+normalise <- function(df, kill) {
+  floor_lum <- mean(kill)
+  out <- lapply(split(df, df$compound), function(d) {
+    veh <- mean(d$lum[d$conc == 0])
+    d$viab <- (d$lum - floor_lum) / (veh - floor_lum)
+    d
+  })
+  res <- do.call(rbind, out)
+  rownames(res) <- NULL
+  res[res$conc > 0, ]
+}
+
+dat <- normalise(plate, full_kill)
+dat$logc <- log10(dat$conc)
+
+## --------------------------------------------------------------- fitting ----
+
+start_values <- function(d) {
+  # Crude but robust starts: take plateaus from the extremes and the IC50 from
+  # the concentration whose mean response is nearest to the midpoint.
+  m <- tapply(d$viab, d$logc, mean)
+  lc <- as.numeric(names(m))
+  top <- max(m)
+  bottom <- min(m)
+  mid <- (top + bottom) / 2
+  list(bottom = bottom, top = top, logic50 = lc[which.min(abs(m - mid))], hill = 1)
+}
+
+fit_4pl <- function(d) {
+  sv <- start_values(d)
+  fit <- tryCatch(
+    nls(viab ~ four_pl(logc, bottom, top, logic50, hill), data = d,
+        start = sv, algorithm = "port",
+        lower = c(bottom = -0.2, top = 0.5, logic50 = -4, hill = 0.2),
+        upper = c(bottom = 0.6, top = 1.5, logic50 = 3, hill = 6),
+        control = nls.control(maxiter = 200, warnOnly = FALSE)),
+    error = function(e) NULL)
+  if (!is.null(fit)) return(fit)
+
+  # Fallback: Nelder-Mead on the residual sum of squares.  The returned object
+  # is a plain list with the same fields used downstream.
+  rss <- function(p) {
+    if (p[4] <= 0.05) return(1e9)
+    sum((d$viab - four_pl(d$logc, p[1], p[2], p[3], p[4]))^2)
+  }
+  o <- optim(unlist(sv), rss, method = "Nelder-Mead",
+             control = list(maxit = 5000, reltol = 1e-10))
+  structure(list(par = setNames(o$par, names(sv)), rss = o$value,
+                 n = nrow(d)), class = "fallback_fit")
+}
+
+coef_of <- function(fit) {
+  if (inherits(fit, "fallback_fit")) fit$par else coef(fit)
+}
+
+fit_3pl_fixed_bottom <- function(d) {
+  # Bottom fixed at zero: the usual choice when the drug is expected to kill
+  # every cell and the full-kill control defines the floor.
+  sv <- start_values(d)
+  nls(viab ~ four_pl(logc, 0, top, logic50, hill), data = d,
+      start = list(top = sv$top, logic50 = sv$logic50, hill = 1),
+      algorithm = "port", lower = c(0.5, -4, 0.2), upper = c(1.5, 3, 6))
+}
+
+## ------------------------------------------------------------- bootstrap ----
+
+bootstrap_ic50 <- function(d, fit, B = 400) {
+  p <- coef_of(fit)
+  pred <- four_pl(d$logc, p["bottom"], p["top"], p["logic50"], p["hill"])
+  res <- d$viab - pred
+  # Centre the residuals so resampling does not inject a bias.
+  res <- res - mean(res)
+  draws <- numeric(B)
+  for (b in seq_len(B)) {
+    d_b <- d
+    d_b$viab <- pred + sample(res, length(res), replace = TRUE)
+    f <- tryCatch(fit_4pl(d_b), error = function(e) NULL)
+    draws[b] <- if (is.null(f)) NA_real_ else coef_of(f)["logic50"]
+  }
+  draws <- draws[is.finite(draws)]
+  list(draws = draws,
+       ci = quantile(draws, c(0.025, 0.975)),
+       se = sd(draws),
+       kept = length(draws))
+}
+
+## ------------------------------------------------------------ comparisons ----
+
+# Two-sided z test on log10(IC50) from two fits, using the nls standard errors.
+compare_ic50 <- function(fit_a, fit_b) {
+  sa <- summary(fit_a)$coefficients["logic50", ]
+  sb <- summary(fit_b)$coefficients["logic50", ]
+  diff <- sa["Estimate"] - sb["Estimate"]
+  se <- sqrt(sa["Std. Error"]^2 + sb["Std. Error"]^2)
+  z <- diff / se
+  c(diff_log10 = unname(diff), fold = 10^abs(unname(diff)),
+    z = unname(z), p = 2 * pnorm(-abs(unname(z))))
+}
+
+## ------------------------------------------------------------------ main ----
+
+report <- data.frame()
+fits <- list()
+for (cmpd in compounds) {
+  d <- dat[dat$compound == cmpd, ]
+  f4 <- fit_4pl(d)
+  fits[[cmpd]] <- f4
+  p <- coef_of(f4)
+
+  # Model selection is only meaningful when both fits are nls objects.
+  aic4 <- aic3 <- f_p <- NA_real_
+  if (!inherits(f4, "fallback_fit")) {
+    f3 <- tryCatch(fit_3pl_fixed_bottom(d), error = function(e) NULL)
+    if (!is.null(f3)) {
+      aic4 <- AIC(f4)
+      aic3 <- AIC(f3)
+      f_p <- anova(f3, f4)[2, "Pr(>F)"]
+    }
+  }
+
+  bs <- bootstrap_ic50(d, f4, B = 300)
+  report <- rbind(report, data.frame(
+    compound   = cmpd,
+    bottom     = round(unname(p["bottom"]), 3),
+    top        = round(unname(p["top"]), 3),
+    ic50_um    = round(10^unname(p["logic50"]), 4),
+    ic50_lo    = round(10^unname(bs$ci[1]), 4),
+    ic50_hi    = round(10^unname(bs$ci[2]), 4),
+    hill       = round(unname(p["hill"]), 2),
+    aic_4pl    = round(aic4, 1),
+    aic_3pl    = round(aic3, 1),
+    p_bottom   = signif(f_p, 3),
+    boot_ok    = bs$kept,
+    stringsAsFactors = FALSE
+  ))
+}
+
+cat("Fitted parameters (concentrations in uM)\n")
+print(report, row.names = FALSE)
+
+cat("\nPairwise IC50 comparisons (z test on log10 IC50)\n")
+pairs <- combn(compounds, 2, simplify = FALSE)
+for (pr in pairs) {
+  if (inherits(fits[[pr[1]]], "fallback_fit") || inherits(fits[[pr[2]]], "fallback_fit")) {
+    cat(sprintf("%-10s vs %-10s : skipped (no standard errors)\n", pr[1], pr[2]))
+    next
+  }
+  r <- compare_ic50(fits[[pr[1]]], fits[[pr[2]]])
+  cat(sprintf("%-10s vs %-10s : %5.1f-fold, z = %6.2f, p = %.3g\n",
+              pr[1], pr[2], r["fold"], r["z"], r["p"]))
+}
+
+# Residual diagnostic: a runs test would be fussy here, so report only the
+# lag-1 autocorrelation of residuals ordered by concentration, which flags a
+# systematic misfit of the curve shape.
+cat("\nResidual lag-1 autocorrelation by compound\n")
+for (cmpd in compounds) {
+  d <- dat[dat$compound == cmpd, ]
+  d <- d[order(d$logc), ]
+  p <- coef_of(fits[[cmpd]])
+  r <- d$viab - four_pl(d$logc, p["bottom"], p["top"], p["logic50"], p["hill"])
+  ac <- cor(r[-1], r[-length(r)])
+  cat(sprintf("  %-10s r1 = %+.2f  (residual SD %.3f)\n", cmpd, ac, sd(r)))
+}
+
+# Write a tidy table that a plotting script can pick up.
+out_file <- file.path(tempdir(), "dose_response_fits.csv")
+write.csv(report, out_file, row.names = FALSE)
+cat("\nWrote", out_file, "\n")

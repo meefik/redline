@@ -1,0 +1,255 @@
+# HLX-7310 Digital Hall-Effect Linear Position Sensor
+
+## Technical Specification, Document HLX-DS-7310 Rev. D
+
+*Status: preliminary for silicon revision B2. Values marked with a dagger (†) are characterisation data, not production-tested limits.*
+
+---
+
+## 1. Overview
+
+The HLX-7310 is a monolithic linear position sensor combining a quad-element Hall plate array, a 14-bit sigma-delta converter and a digital signal-processing core. It measures the magnetic flux density component normal to the die surface (B_z) and, using a differential pair of off-axis plates, the in-plane component along X. The ratio of the two is converted into a position-linear output by a programmable 17-point piecewise function.
+
+Key characteristics:
+
+- Measurement range: +/-40 mT, +/-80 mT or +/-160 mT (register-selectable)
+- Resolution: 12.1 bits effective over +/-80 mT at 1 kHz bandwidth †
+- Interfaces: SPI (mode 1 or 3, up to 8 MHz), PWM (frequency 122 Hz to 1 kHz) and 12-bit ratiometric analog
+- Supply: 3.0 to 5.5 V, typically 4.1 mA at 5.0 V in active mode
+- Operating temperature: -40 to +150 degrees C (junction)
+- Package: TSSOP-8 (`HLX-7310-TS`) and 3 x 3 mm DFN-10 (`HLX-7310-DF`)
+
+> **Note.** The two packages are not pin-compatible. Pin 4 is the analog output on the TSSOP and a no-connect on the DFN; boards laid out for one will not accept the other without a revision.
+
+## 2. Pinout
+
+### 2.1 TSSOP-8
+
+| Pin | Name | Type | Description |
+|---|---|---|---|
+| 1 | VDD | Power | Supply, 3.0 - 5.5 V; place 100 nF within 3 mm |
+| 2 | CSN | Input | SPI chip select, active low; internal 120 kOhm pull-up |
+| 3 | SCK | Input | SPI clock; Schmitt trigger, hysteresis 0.35 V |
+| 4 | AOUT | Output | 12-bit ratiometric analog output, 0.5 to 4.5 V at VDD = 5 V |
+| 5 | MOSI / PWM | I/O | SPI data in; reconfigured as PWM output when `IFC.MODE` = 01 |
+| 6 | MISO | Output | SPI data out, tri-state when CSN is high |
+| 7 | TEST | Input | Factory test; tie to GND in the application |
+| 8 | GND | Power | Ground |
+
+### 2.2 DFN-10
+
+| Pin | Name | Notes |
+|---|---|---|
+| 1 | VDD | as TSSOP pin 1 |
+| 2 | CSN | as TSSOP pin 2 |
+| 3 | SCK | as TSSOP pin 3 |
+| 4 | NC | do not connect; reserved |
+| 5 | MOSI / PWM | as TSSOP pin 5 |
+| 6 | MISO | as TSSOP pin 6 |
+| 7 | INTN | open-drain fault output, active low; needs 10 kOhm pull-up |
+| 8 | TEST | tie to GND |
+| 9 | GND | |
+| 10 | AOUT | as TSSOP pin 4 |
+
+The exposed pad of the DFN is internally connected to GND through a 2.2 Ohm resistive path (not a direct short); solder it to a ground pour but do not use it as the only ground return.
+
+## 3. Absolute maximum ratings
+
+| Parameter | Min | Max | Unit |
+|---|---|---|---|
+| VDD to GND | -0.3 | 7.0 | V |
+| Any digital pin to GND | -0.3 | VDD + 0.3 | V |
+| AOUT short to GND or VDD | -- | indefinite at 25 C, 90 s at 150 C | -- |
+| ESD, HBM (pins 1, 8) | -- | 4 | kV |
+| ESD, HBM (all other pins) | -- | 2 | kV |
+| ESD, CDM | -- | 750 | V |
+| Storage temperature | -55 | 165 | degrees C |
+| Applied flux density, continuous | -500 | 500 | mT |
+| Reflow (MSL 3) | -- | 260 (10 s) | degrees C |
+
+## 4. Electrical characteristics
+
+Conditions: VDD = 5.0 V, T_J = 25 degrees C, 80 mT range, unless stated.
+
+| Symbol | Parameter | Min | Typ | Max | Unit |
+|---|---|---|---|---|---|
+| VDD | Supply voltage | 3.0 | 5.0 | 5.5 | V |
+| IDD | Active supply current | -- | 4.1 | 5.6 | mA |
+| IDD_SLP | Sleep current (`PWR.SLP` = 1) | -- | 7.8 | 18 | uA |
+| t_PU | Power-up to valid output | -- | 1.9 | 3.2 | ms |
+| BW | Signal bandwidth (-3 dB), `FLT.BW` = 3 | -- | 1.0 | -- | kHz |
+| S | Sensitivity, 80 mT range | 24.8 | 25.6 | 26.4 | LSB/mT |
+| S_TC | Sensitivity drift | -310 | 40 | 280 | ppm/K |
+| OFS | Offset at B = 0 | -0.45 | 0.05 | 0.45 | mT |
+| OFS_TC | Offset drift | -- | 1.1 | 3.4 | uT/K |
+| NL | Integral nonlinearity | -- | 0.18 | 0.55 | % FS |
+| N_RMS | Output noise, RMS, 1 kHz BW | -- | 11 | 19 | uT |
+| V_OH | AOUT high, 1 mA load | 4.4 | 4.5 | 4.6 | V |
+| V_OL | AOUT low, 1 mA load | 0.4 | 0.5 | 0.6 | V |
+| R_AOUT | AOUT output impedance | -- | 38 | 60 | Ohm |
+| f_OSC | Internal oscillator | 7.55 | 8.00 | 8.45 | MHz |
+
+## 5. Tolerance and mechanical placement
+
+The sensor tolerates modest misalignment between the magnet and the die centre because the in-plane / normal ratio computation cancels first-order amplitude changes. The table below applies for a cylindrical NdFeB magnet (N42SH, 6 mm diameter x 3 mm, axially magnetised) travelling in a straight line at a nominal air gap of 2.5 mm.
+
+| Misalignment | Range | Added error (% FS, typ) | Notes |
+|---|---|---|---|
+| Lateral (Y) offset | +/-0.5 mm | 0.12 | |
+| Lateral (Y) offset | +/-1.0 mm | 0.61 | calibration at gap 2.5 mm |
+| Air gap | 2.0 to 3.5 mm | 0.09 | ratiometric cancellation |
+| Air gap | 1.5 mm | 0.74 | saturation of the +/-40 mT range |
+| Tilt about X | +/-3 degrees | 0.33 | |
+| Tilt about Y | +/-3 degrees | 0.28 | |
+| Magnet temperature (-40 to 150 C) | -- | 0.40 | with `TCM` = 2 (NdFeB profile) |
+
+For SmCo magnets, set `TCM` = 1; the default of 0 disables compensation and the error grows to roughly 1.9 % FS over the full temperature range.
+
+## 6. SPI protocol
+
+Frames are 24 bits: an 8-bit command byte followed by 16 data bits. CSN must stay low for the entire frame and must be high for at least 250 ns between frames.
+
+**Command byte:** `[R/W][A6..A0]`. Bit 7 is 1 for read and 0 for write. A read returns the previous frame's status byte in the first 8 bits of MISO, followed by the 16-bit register value.
+
+```text
+ MOSI:  | 1 A6 A5 A4 A3 A2 A1 A0 | xxxxxxxx xxxxxxxx |
+ MISO:  | S7 S6 S5 S4 S3 S2 S1 S0 | D15 ............ D0 |
+```
+
+Status byte S: bit 7 = parity error on the previous frame, bit 6 = brown-out flag, bit 5 = overtemperature, bit 4 = magnet out of range, bits 3..0 = frame counter modulo 16.
+
+An example read of the `ANG` register (address 0x20) in Python with the `spidev` library:
+
+```python
+import spidev
+
+spi = spidev.SpiDev()
+spi.open(0, 0)
+spi.mode = 0b01          # CPOL=0, CPHA=1 (mode 1)
+spi.max_speed_hz = 4_000_000
+
+def read_reg(addr):
+    tx = [0x80 | addr, 0x00, 0x00]
+    rx = spi.xfer2(tx)
+    status = rx[0]
+    value = (rx[1] << 8) | rx[2]
+    return status, value
+
+status, pos = read_reg(0x20)
+print(f"status=0x{status:02X} position={pos / 16383 * 100:.2f}%")
+```
+
+## 7. Register map
+
+All registers are 16 bits. Reset values apply after power-on or after writing `0xA5C3` to `CTL`.
+
+| Addr | Name | Access | Reset | Description |
+|---|---|---|---|---|
+| 0x00 | `ID` | R | 0x7310 | Device identifier |
+| 0x01 | `REV` | R | 0x00B2 | Silicon revision (B2) |
+| 0x02 | `CTL` | W | -- | Write 0xA5C3 for soft reset; 0x5A3C to lock configuration |
+| 0x03 | `PWR` | RW | 0x0000 | Power control |
+| 0x04 | `RNG` | RW | 0x0001 | Range select |
+| 0x05 | `FLT` | RW | 0x0003 | Filter and bandwidth |
+| 0x06 | `IFC` | RW | 0x0000 | Interface mode |
+| 0x07 | `TCM` | RW | 0x0000 | Temperature compensation mode |
+| 0x08 | `ZPOS` | RW | 0x0000 | Zero-position offset (signed, 14 bits) |
+| 0x09 | `SPAN` | RW | 0x3FFF | Output span, LSB |
+| 0x0A | `CLMP` | RW | 0x0FFF | Output clamp low (bits 11:0) / high |
+| 0x10-0x20 | `LUT0`..`LUT16` | RW | identity | Linearisation points |
+| 0x20 | `ANG` | R | -- | Position output, 14 bits (overlaps LUT16 only when read; see note) |
+| 0x21 | `TMP` | R | -- | Die temperature, 0.25 K/LSB, offset -273.15 K |
+| 0x22 | `FLD` | R | -- | Flux density, signed, units from `RNG` |
+| 0x23 | `DIAG` | R | -- | Diagnostic flags |
+| 0x30 | `OTPC` | RW | 0x0000 | OTP programming control |
+| 0x7F | `PRTY` | R | -- | Parity of last frame |
+
+> The `LUT16` register at 0x20 shares its address with `ANG`: writes go to LUT16, reads return the position. This was a deliberate area saving and is the single most-complained-about feature of revision B.
+
+### 7.1 `PWR` (0x03)
+
+| Bits | Field | Description |
+|---|---|---|
+| 15:4 | -- | Reserved, write 0 |
+| 3 | `FSAFE` | 1 = hold last valid output on fault instead of driving AOUT to V_OL |
+| 2 | `ADCP` | 1 = ADC high-power mode (noise -22 %, supply +0.6 mA) |
+| 1 | `SLP` | 1 = enter sleep after CSN rises |
+| 0 | `EN` | 1 = measurement enabled |
+
+### 7.2 `RNG` (0x04)
+
+| Value | Range | Sensitivity (typ) |
+|---|---|---|
+| 0 | +/-40 mT | 51.2 LSB/mT |
+| 1 | +/-80 mT | 25.6 LSB/mT |
+| 2 | +/-160 mT | 12.8 LSB/mT |
+| 3 | Reserved | -- |
+
+### 7.3 `FLT` (0x05) and bandwidth
+
+| `FLT.BW` | -3 dB bandwidth | Group delay | Output rate |
+|---|---|---|---|
+| 0 | 62.5 Hz | 11.4 ms | 1 kS/s |
+| 1 | 125 Hz | 5.7 ms | 2 kS/s |
+| 2 | 500 Hz | 1.45 ms | 8 kS/s |
+| 3 | 1.0 kHz | 0.73 ms | 16 kS/s |
+| 4 | 4.0 kHz | 0.19 ms | 64 kS/s |
+
+At `BW` = 4 the noise rises by about 2.8 times and the AOUT pin can no longer follow; use SPI.
+
+### 7.4 `IFC` (0x06)
+
+| Bits | Field | Description |
+|---|---|---|
+| 15:8 | `PWMF` | PWM frequency = 122 Hz x (1 + `PWMF`), clipped at 1 kHz |
+| 7:4 | -- | Reserved |
+| 3 | `PAR` | 1 = SPI parity checking enabled (odd parity over bits 23:1 of the frame) |
+| 2 | `INV` | 1 = invert output polarity |
+| 1:0 | `MODE` | 00 = SPI + analog, 01 = SPI + PWM, 10 = analog only, 11 = PWM only |
+
+### 7.5 `DIAG` (0x23)
+
+| Bit | Flag | Meaning |
+|---|---|---|
+| 0 | `OVT` | Die above 160 C |
+| 1 | `BRN` | VDD below 2.85 V |
+| 2 | `MGO` | Field outside 15 % to 95 % of range |
+| 3 | `OTPE` | OTP checksum error at start-up |
+| 4 | `LUTM` | LUT non-monotonic |
+| 5 | `AOS` | AOUT shorted |
+| 15:6 | -- | Reserved |
+
+## 8. Linearisation procedure
+
+The 17-point table is spaced equally in raw-ratio space, and each entry stores the desired output code (14 bits) for that raw value. To calibrate:
+
+1. Move the magnet to 17 known positions spanning the stroke.
+2. Read `ANG` at each position with the LUT set to identity.
+3. Write the target code for each position into `LUT0`..`LUT16`, remembering that `LUT16` is at 0x20.
+4. Verify monotonicity: `DIAG.LUTM` must be 0 after the write.
+5. For permanent storage, set `OTPC` to 0x0001, wait 12 ms, and read `OTPC`; a value of 0x8001 indicates success. OTP is write-once and allows two programming cycles total.
+
+| Calibration step | Typical duration |
+|---|---|
+| 17-point sweep, 1 s dwell | 24 s |
+| LUT write (17 frames) | 70 us at 8 MHz |
+| OTP burn | 12 ms |
+| Post-burn verification sweep | 24 s |
+
+## 9. Application notes
+
+- **Decoupling.** 100 nF X7R at VDD, no more than 3 mm from the pin. For supply ripple above 200 kHz add a 10 Ohm series resistor and a further 1 uF.
+- **Magnet carriers.** Do not mount the magnet on a ferromagnetic carrier within 4 mm of the sensor; mild steel reduces the in-plane component by about 17 % and shifts the linearisation points.
+- **PCB stack-up.** Avoid copper pours directly under the die on the back layer if the board is also a flex-rigid hybrid. Eddy currents in a 35 um pour at 1 kHz motion produce a measurable phase lag (approximately 90 us).
+- **Analog output loading.** Keep the load above 10 kOhm. With a 4.7 kOhm load AOUT droops about 8 mV at 4.5 V.
+
+## 10. Ordering information
+
+| Part number | Package | Range default | Temp. grade | MOQ |
+|---|---|---|---|---|
+| HLX-7310-TS-80 | TSSOP-8 | +/-80 mT | -40 to 125 C | 2,500 |
+| HLX-7310-TS-80H | TSSOP-8 | +/-80 mT | -40 to 150 C | 2,500 |
+| HLX-7310-DF-40 | DFN-10 | +/-40 mT | -40 to 125 C | 5,000 |
+| HLX-7310-DF-160H | DFN-10 | +/-160 mT | -40 to 150 C | 5,000 |
+
+Revision history: **A** initial draft; **B** added DFN package and `TCM`; **C** corrected the `S_TC` limits (previously +/-180 ppm/K, which silicon did not meet); **D** documented the `LUT16`/`ANG` address overlap and changed the OTP cycle count from three to two.

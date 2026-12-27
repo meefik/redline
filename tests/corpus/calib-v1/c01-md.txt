@@ -1,0 +1,113 @@
+# Postmortem: The Tuesday Journal Stall on the `tern` Storage Fleet
+
+**Status:** final, reviewed 14 March
+**Severity:** SEV-2 (customer-visible latency, no data loss)
+**Authors:** Ilse Marrow, Dev Kandiah
+**Duration:** 52 minutes of degraded writes, 11 minutes of full write stall
+**Blameless:** yes. Names appear only where someone needs to be asked a question.
+
+## Summary
+
+At 02:17 UTC on Tuesday, write latency on the `tern-east` object storage cluster rose from a median of 6 ms to over 4 seconds. Eleven minutes later, 38 of the 120 storage nodes stopped acknowledging writes at all. Reads continued normally. The cause was a journal compaction job that, after a configuration change rolled out the previous afternoon, ran on every node at the same wall-clock minute instead of being spread across the hour. Compaction competes with the write path for the same NVMe queue pairs, and with all nodes compacting at once, the replication quorum could not be met without waiting for the slowest members.
+
+No acknowledged write was lost. About 0.7 percent of client write requests timed out and were retried successfully by the client libraries.
+
+## Impact
+
+| Measure | Normal | Worst point | Notes |
+|---|---|---|---|
+| Write p50 | 6 ms | 4.1 s | 02:29 UTC |
+| Write p99 | 41 ms | timeout (30 s) | 02:31 to 02:40 UTC |
+| Read p99 | 22 ms | 38 ms | within SLO throughout |
+| Nodes in `stalled` state | 0 | 38 of 120 | 02:28 UTC |
+| Client requests failed | n/a | about 41,000 | 0.7 percent of writes in the window |
+
+Three internal teams reported degraded ingest. One external customer, a medical imaging archive, opened a support ticket because their nightly upload exceeded its batch window. They were credited under the standard SLA terms.
+
+## Timeline
+
+All times are UTC.
+
+- **Mon 15:40.** Change `cfg-4471` is merged. It switches `journal.compaction.schedule` from `jittered` to `cron`, intending to align compaction with an off-peak window in the new west region. The default cron expression is `17 2 * * *`.
+- **Mon 16:05.** The change is rolled out to `tern-east` in three waves. Compaction does not run during the rollout, so nothing looks wrong.
+- **Tue 02:17.** Compaction starts on all 120 nodes within a three-second window.
+- **Tue 02:19.** Write p99 alert fires (warning). The on-call, Ilse, acknowledges it.
+- **Tue 02:24.** Ilse checks node dashboards. Disk queue depth is saturated everywhere, but no single node stands out. She suspects a client burst and checks ingest rates: they are normal.
+- **Tue 02:28.** First nodes enter `stalled` state; the replication layer stops forwarding writes to them.
+- **Tue 02:31.** Alert escalates to page. Dev joins as incident commander.
+- **Tue 02:38.** Dev notices that every node shows `compaction: running` with identical start times. The cron schedule is identified.
+- **Tue 02:41.** Decision: pause compaction fleet-wide rather than roll back the config, because a rollback would take about 25 minutes and a pause is a single command.
+- **Tue 02:43.** `ternctl compaction pause --fleet east` is issued.
+- **Tue 02:49.** Queue depths fall. Nodes begin returning to `healthy`.
+- **Tue 03:09.** All nodes healthy. Latency back to baseline.
+- **Tue 03:20.** Incident closed; follow-ups opened.
+
+## Root cause
+
+The `jittered` scheduler computed a per-node offset from a hash of the node identifier, which spread 120 compaction starts across a sixty-minute window. The `cron` scheduler was added later for operators who wanted predictable windows. It was designed with small clusters in mind and has no jitter at all. Its documentation mentioned this in one sentence, under a heading about timezone handling.
+
+Compaction is a heavy sequential read followed by a heavy sequential write. On our drives, a single compaction uses roughly 70 percent of the device's write bandwidth. A write that arrives while compaction is running waits behind it in the device queue. When one node does this, the replication layer picks another replica and the client never notices. When every replica of a placement group is compacting simultaneously, there is nowhere to go.
+
+### Why it did not show up earlier
+
+1. The staging cluster has only six nodes. Six nodes compacting together is annoying, but the cluster has no traffic to be annoyed.
+2. The config review checked that the cron expression parsed, not what it implied at fleet scale.
+3. The rollout waves finished in the afternoon. The first scheduled compaction was nine hours after the rollout, outside the watch period.
+
+## What went well
+
+- The page reached a human within three minutes of the latency alert crossing the page threshold.
+- The `ternctl compaction pause` command existed, worked on the first try, and took effect on all nodes in under a minute.
+- Client retry logic with jittered backoff prevented a retry storm.
+
+## What went badly
+
+- The warning alert at 02:19 was ambiguous. The runbook for write latency starts with "check for a noisy client", which is reasonable but cost us about ten minutes.
+- There was no dashboard panel showing how many nodes were compacting at once. Dev found the problem by reading raw status output.
+- Rollback was estimated at 25 minutes and nobody questioned it until 02:41.
+
+## Action items
+
+| # | Action | Owner | Due |
+|---|---|---|---|
+| 1 | Add mandatory jitter to the `cron` scheduler; the window becomes a start-of-range, not an instant | Dev | 28 Mar |
+| 2 | Add a fleet-level cap: at most 10 percent of nodes in any placement group may compact at once | Ilse | 4 Apr |
+| 3 | Add "nodes compacting" panel and alert at greater than 15 percent | Noor | 21 Mar |
+| 4 | Update write-latency runbook to check compaction state before client load | Ilse | 18 Mar |
+| 5 | Raise staging to 24 nodes so scheduler behaviour at scale is observable | Platform | Q2 |
+| 6 | Make config reviews of scheduler changes require a simulated fleet run | Dev | 11 Apr |
+| 7 | Speed up the rollback path; target under 5 minutes | Release eng. | Q2 |
+
+## Appendix A: the diagnostic commands that mattered
+
+Listing compaction state across the fleet, sorted by start time:
+
+```bash
+ternctl node list --cluster east --format json \
+  | jq -r '.[] | [.id, .compaction.state, .compaction.started_at] | @tsv' \
+  | sort -k3 | head -20
+```
+
+Every row showed the same minute. A healthy fleet shows a smooth ramp.
+
+Pausing compaction on a cluster, and later resuming it with a rate limit:
+
+```bash
+ternctl compaction pause --fleet east
+# after the incident, once jitter was restored by hand:
+ternctl compaction resume --fleet east --max-parallel 12 --rate-limit 200MiB/s
+```
+
+A quick way to see whether a node's device queue is saturated, using only what the base image ships:
+
+```bash
+iostat -x 1 3 nvme0n1 | awk 'NR>3 && $1=="nvme0n1" {print "aqu-sz:", $(NF-1), "util%:", $NF}'
+```
+
+## Appendix B: the scheduler in one paragraph
+
+Before the change, each node computed `offset = hash(node_id) mod 3600` seconds and started compaction at that offset into every hour in which its journal exceeded the size threshold. After the change, each node started compaction at the next time matching the cron expression if the threshold was exceeded. Since the threshold is crossed in the same few hours on every node (the write pattern is global, not per-node), they all lined up on the same cron instant.
+
+## Lessons
+
+The sharpest lesson is that a scheduler without jitter is a bug waiting for a large enough fleet. The second is that "it parses" is not a review criterion. The third is smaller but real: when an incident commander is choosing between a quick mitigation and a clean fix, say the estimate out loud. Twenty-five minutes sounds fine until someone asks what the clock is costing.

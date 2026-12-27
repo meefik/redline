@@ -1,0 +1,207 @@
+# Discrete Mathematics Problem Set 4, with Worked Solutions
+
+**Course:** Foundations II, autumn term. **Scope:** induction, inclusion–exclusion, modular arithmetic, a little probability and algebra. **Format:** ten problems, graded on the clarity of the argument rather than the final number. Solutions follow each problem; read them only after an honest attempt.
+
+| # | Topic | Difficulty | Answer |
+|:-:|:--|:-:|:--|
+| 1 | Telescoping identity by induction | easy | $(n+1)! - 1$ |
+| 2 | Bounded integer solutions | medium | $161$ |
+| 3 | Last two digits of a power | easy | $01$ |
+| 4 | Simultaneous congruences | medium | $x \equiv 158 \pmod{315}$ |
+| 5 | A telescoping series | easy | $3/4$ |
+| 6 | Derangements | medium | $11/30$ |
+| 7 | A $3\times3$ determinant | easy | $-3$ |
+| 8 | Minimal polynomial of a sum of roots | medium | $x^4 - 10x^2 + 1$ |
+| 9 | Zero-sum triple among five integers | hard | proof |
+| 10 | gcd of two Mersenne-type numbers | hard | $32767$ |
+
+---
+
+## Problem 1
+
+Prove that for every integer $n \ge 1$,
+
+$$
+\sum_{k=1}^{n} k\cdot k! = (n+1)! - 1 .
+$$
+
+### Solution 1
+
+*Base case.* For $n = 1$ the left side is $1\cdot 1! = 1$ and the right side is $2! - 1 = 1$.
+
+*Inductive step.* Assume the identity for $n$. Then
+
+$$
+\sum_{k=1}^{n+1} k\cdot k! = \big[(n+1)! - 1\big] + (n+1)(n+1)! = (n+1)!\,\big(1 + n + 1\big) - 1 = (n+2)(n+1)! - 1 = (n+2)! - 1 .
+$$
+
+There is also a one-line proof worth knowing: $k\cdot k! = (k+1)! - k!$, so the sum telescopes to $(n+1)! - 1!$, which is $(n+1)!-1$. For $n=4$: $1 + 4 + 18 + 96 = 119 = 5! - 1$.
+
+---
+
+## Problem 2
+
+How many integer solutions does
+
+$$
+x_1 + x_2 + x_3 + x_4 = 20, \qquad 0 \le x_i \le 7
+$$
+
+have?
+
+### Solution 2
+
+Without the upper bound, stars and bars gives $\binom{23}{3} = 1771$ solutions in nonnegative integers. Let $A_i$ be the set of solutions with $x_i \ge 8$. Substituting $y_i = x_i - 8$ turns the equation into $y_i + (\text{the other three}) = 12$, which has $\binom{15}{3} = 455$ solutions. So $|A_i| = 455$ for each of the four $i$.
+
+Two variables at least $8$ would need $16$ of the $20$, leaving $4$ to distribute: $\binom{7}{3} = 35$ solutions for each of the $\binom42 = 6$ pairs. Three variables at least $8$ would need $24 > 20$, so no such solutions exist. By inclusion–exclusion,
+
+$$
+1771 - 4\cdot 455 + 6\cdot 35 = 1771 - 1820 + 210 = 161 .
+$$
+
+*Cross-check by symmetry.* Replace $x_i$ by $7 - x_i$. The condition $0 \le x_i \le 7$ is preserved, and the sum becomes $28 - 20 = 8$. Now the bounded count with sum $8$ is $\binom{11}{3} - 4\binom{3}{3} = 165 - 4 = 161$, since only a single variable can reach $8$, and when it does the others are all zero. The two counts agree.
+
+---
+
+## Problem 3
+
+Find the last two digits of $7^{2024}$.
+
+### Solution 3
+
+We want $7^{2024} \bmod 100$. Compute $7^2 = 49$, $7^4 = 2401 \equiv 1 \pmod{100}$. Since $2024 = 4 \cdot 506$,
+
+$$
+7^{2024} = (7^4)^{506} \equiv 1^{506} = 1 \pmod{100}.
+$$
+
+The last two digits are $01$. For context, Euler's theorem would only give an exponent of $\varphi(100) = 40$, but the true order of $7$ modulo $100$ is $4$, which divides $40$ with a big gap, and $2024 = 40 \cdot 50 + 24$ shows why relying on $\varphi$ alone would have left more work.
+
+---
+
+## Problem 4
+
+Solve the system
+
+$$
+x \equiv 3 \pmod 5, \qquad x \equiv 4 \pmod 7, \qquad x \equiv 5 \pmod 9 .
+$$
+
+### Solution 4
+
+The moduli $5, 7, 9$ are pairwise coprime, so a solution exists and is unique modulo $5\cdot7\cdot9 = 315$. Combine step by step.
+
+1. From $x = 3 + 5a$, require $3 + 5a \equiv 4 \pmod 7$, i.e. $5a \equiv 1 \pmod 7$. Since $5 \cdot 3 = 15 \equiv 1$, we get $a \equiv 3 \pmod 7$, hence $x = 18 + 35b$.
+2. Now require $18 + 35b \equiv 5 \pmod 9$. Reduce: $18 \equiv 0$ and $35 \equiv 8 \equiv -1$, so $-b \equiv 5$, i.e. $b \equiv 4 \pmod 9$. Then $x = 18 + 35\cdot4 = 158$.
+
+*Check:* $158 = 5\cdot31 + 3$, $158 = 7\cdot22 + 4$, $158 = 9\cdot17 + 5$. All three hold. The full solution set is $x \equiv 158 \pmod{315}$.
+
+---
+
+## Problem 5
+
+Evaluate $\displaystyle\sum_{n=1}^{\infty}\frac{1}{n(n+2)}$.
+
+### Solution 5
+
+Partial fractions: $\dfrac{1}{n(n+2)} = \dfrac12\left(\dfrac1n - \dfrac1{n+2}\right)$. The partial sum through $N$ is
+
+$$
+\frac12\left[\Big(1 + \tfrac12 + \tfrac13 + \dots + \tfrac1N\Big) - \Big(\tfrac13 + \tfrac14 + \dots + \tfrac1{N+2}\Big)\right] = \frac12\left(1 + \frac12 - \frac1{N+1} - \frac1{N+2}\right).
+$$
+
+As $N \to \infty$ the last two terms vanish and the sum is $\tfrac12\cdot\tfrac32 = \tfrac34$. Numerically the first four terms are $\tfrac13 + \tfrac18 + \tfrac1{15} + \tfrac1{24} = 0.3333 + 0.125 + 0.0667 + 0.0417 = 0.5667$, and the tail brings it up slowly.
+
+---
+
+## Problem 6
+
+A permutation of $\{1,2,3,4,5\}$ is chosen uniformly at random. What is the probability that it has no fixed point?
+
+### Solution 6
+
+The number of derangements $D_n$ satisfies
+
+$$
+D_n = n!\sum_{k=0}^{n}\frac{(-1)^k}{k!} .
+$$
+
+For $n = 5$: $120\left(1 - 1 + \tfrac12 - \tfrac16 + \tfrac1{24} - \tfrac1{120}\right) = 60 - 20 + 5 - 1 = 44$. The probability is $44/120 = 11/30 \approx 0.3667$. Compare with the limit $1/e \approx 0.3679$: already close, because the alternating series converges very fast.
+
+Alternative check via the recurrence $D_n = (n-1)(D_{n-1} + D_{n-2})$, starting from $D_1 = 0$, $D_2 = 1$: $D_3 = 2(1 + 0) = 2$, $D_4 = 3(2+1) = 9$, $D_5 = 4(9 + 2) = 44$.
+
+---
+
+## Problem 7
+
+Compute
+
+$$
+\det\begin{pmatrix} 1 & 2 & 3 \\ 4 & 5 & 6 \\ 7 & 8 & 10 \end{pmatrix}.
+$$
+
+### Solution 7
+
+Expand along the first row:
+
+$$
+1\,(5\cdot10 - 6\cdot 8) - 2\,(4\cdot 10 - 6\cdot 7) + 3\,(4\cdot 8 - 5\cdot 7) = 1\cdot 2 - 2\cdot(-2) + 3\cdot(-3) = 2 + 4 - 9 = -3 .
+$$
+
+The matrix with $9$ in the corner instead of $10$ has determinant $0$, because its rows are in arithmetic progression. Changing the corner by $1$ changes the determinant by the cofactor $1\cdot5 - 2\cdot4 = -3$, which confirms the answer.
+
+---
+
+## Problem 8
+
+Let $x = \sqrt2 + \sqrt3$. Find a monic polynomial with integer coefficients of which $x$ is a root, and explain why it cannot have a smaller degree.
+
+### Solution 8
+
+Squaring, $x^2 = 5 + 2\sqrt6$, so $x^2 - 5 = 2\sqrt6$. Squaring again, $(x^2-5)^2 = 24$, which expands to
+
+$$
+x^4 - 10x^2 + 25 - 24 = x^4 - 10x^2 + 1 = 0 .
+$$
+
+*Minimality.* The four numbers $\pm\sqrt2 \pm \sqrt3$ are the roots. If $x$ satisfied a polynomial of degree at most $3$ over $\mathbb Q$, then so would all four conjugates, since the polynomial would divide $x^4 - 10x^2 + 1$ in $\mathbb Q[x]$ and (we show next) the quartic is irreducible. To see this, note that the quartic has no rational root (the candidates $\pm1$ give $1 - 10 + 1 = -8$), and a factorisation into two quadratics would have to pair roots; pairing $x$ with $-x$ gives $x^2 - (5 + 2\sqrt6)$, which has the irrational coefficient $2\sqrt6$; pairing $x$ with $\sqrt2 - \sqrt3$ gives sum $2\sqrt2$ and again an irrational coefficient; pairing $x$ with $-\sqrt2+\sqrt3$ gives sum $2\sqrt3$, irrational as well. So the quartic is irreducible.
+
+---
+
+## Problem 9
+
+Prove that among any five integers there are three whose sum is divisible by $3$.
+
+### Solution 9
+
+Look at the five residues modulo $3$. Two cases exhaust the possibilities.
+
+**Case 1: all three residues $0, 1, 2$ occur.** Pick one integer of each residue. Their sum is congruent to $0 + 1 + 2 = 3 \equiv 0 \pmod 3$.
+
+**Case 2: at most two residues occur.** Five integers distributed over at most two classes means, by pigeonhole, that some class holds at least $\lceil 5/2\rceil = 3$ of them. Three integers with the same residue $r$ have sum $\equiv 3r \equiv 0 \pmod 3$. $\blacksquare$
+
+*Sharpness.* Four integers do not suffice: $0, 0, 1, 1$ has the triple sums $1, 1, 2, 2$, none divisible by $3$. So five is the smallest number that works. (This is the case $n = 3$ of a more general theorem about $2n - 1$ integers and sums divisible by $n$, which we will not prove here.)
+
+---
+
+## Problem 10
+
+Compute $\gcd(2^{60} - 1,\ 2^{45} - 1)$.
+
+### Solution 10
+
+*Claim:* $\gcd(2^a - 1, 2^b - 1) = 2^{\gcd(a,b)} - 1$.
+
+*Proof of the claim.* Assume $a \ge b$. Then $2^a - 1 = 2^{a-b}(2^b - 1) + (2^{a-b} - 1)$, so $\gcd(2^a-1, 2^b-1) = \gcd(2^{a-b} - 1, 2^b - 1)$. This is the subtractive Euclidean algorithm acting on the exponents, and it terminates at $\gcd(a,b)$, with the final step having $\gcd(2^g - 1, 2^0 - 1) = \gcd(2^g-1, 0) = 2^g - 1$.
+
+*Application.* $\gcd(60, 45) = 15$, so the answer is $2^{15} - 1 = 32767 = 7 \cdot 31 \cdot 151$. Check the factorisation: $7\cdot31 = 217$, and $217\cdot151 = 217\cdot150 + 217 = 32550 + 217 = 32767$. Indeed $7 \mid 2^3 - 1$, $31 \mid 2^5 - 1$, and $2^{15}-1$ is divisible by both because $3 \mid 15$ and $5 \mid 15$.
+
+---
+
+## Notes on grading
+
+- Problems 1, 3, 5 and 7 are meant as warm-ups; a full-credit answer shows the intermediate step and not only the final value.
+- For problem 2, either the inclusion–exclusion route or the symmetric-substitution route earns full credit, and doing both is the best way to catch an arithmetic slip.
+- A resubmission with corrections to problem 8's minimality argument is welcome; the quickest alternative is to show that $\mathbb Q(\sqrt2+\sqrt3)$ contains $\sqrt2$ and $\sqrt3$ individually (since $x^3 - 9x = 2\sqrt2$ and $x^3 - 11x = -2\sqrt3$) and therefore has degree $4$ over $\mathbb Q$.
+
+Return to the [course index](../index.md) or see the [solutions to Problem Set 3](./ps3-solutions.md).

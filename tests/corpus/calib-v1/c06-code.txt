@@ -1,0 +1,318 @@
+/**
+ * leaky-gate.ts
+ *
+ * A token-bucket admission controller for the Marrowfield ingestion API.
+ * Each tenant owns a bucket that refills continuously; a request spends
+ * tokens proportional to its declared cost. Buckets live in a bounded LRU map
+ * so that a flood of throwaway tenant ids cannot exhaust process memory.
+ *
+ * The module has no runtime dependencies. Time is injected so that tests can
+ * drive the clock by hand.
+ */
+
+export type Millis = number;
+
+export interface Clock {
+  now(): Millis;
+}
+
+export const systemClock: Clock = { now: () => Date.now() };
+
+export interface BucketPolicy {
+  /** Maximum number of tokens a bucket can hold. */
+  capacity: number;
+  /** Tokens added per second while the bucket is below capacity. */
+  refillPerSecond: number;
+  /** Requests that would leave the bucket below this floor are refused. */
+  floor?: number;
+}
+
+export interface Decision {
+  allowed: boolean;
+  remaining: number;
+  /** Milliseconds until the request would be admitted; 0 when allowed. */
+  retryAfterMs: number;
+  /** Which policy produced the decision, useful for response headers. */
+  policyName: string;
+}
+
+interface BucketState {
+  tokens: number;
+  lastRefill: Millis;
+  policyName: string;
+}
+
+class PolicyError extends Error {
+  constructor(message: string, readonly policyName: string) {
+    super(`policy "${policyName}": ${message}`);
+    this.name = "PolicyError";
+  }
+}
+
+function validatePolicy(name: string, policy: BucketPolicy): void {
+  if (!Number.isFinite(policy.capacity) || policy.capacity <= 0) {
+    throw new PolicyError("capacity must be a positive finite number", name);
+  }
+  if (!Number.isFinite(policy.refillPerSecond) || policy.refillPerSecond < 0) {
+    throw new PolicyError("refillPerSecond must be zero or positive", name);
+  }
+  const floor = policy.floor ?? 0;
+  if (floor < 0 || floor >= policy.capacity) {
+    throw new PolicyError("floor must lie in [0, capacity)", name);
+  }
+}
+
+/**
+ * A map with a fixed number of entries that evicts the least recently used
+ * key. Map iteration order is insertion order, so re-inserting on access is
+ * enough to keep the oldest entry first.
+ */
+class BoundedLru<K, V> {
+  private readonly entries = new Map<K, V>();
+
+  constructor(private readonly limit: number) {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new RangeError("limit must be a positive integer");
+    }
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: K): V | undefined {
+    const value = this.entries.get(key);
+    if (value === undefined) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+
+  set(key: K, value: V): K | undefined {
+    let evicted: K | undefined;
+    if (this.entries.has(key)) {
+      this.entries.delete(key);
+    } else if (this.entries.size >= this.limit) {
+      const oldest = this.entries.keys().next();
+      if (!oldest.done) {
+        evicted = oldest.value;
+        this.entries.delete(evicted);
+      }
+    }
+    this.entries.set(key, value);
+    return evicted;
+  }
+
+  delete(key: K): boolean {
+    return this.entries.delete(key);
+  }
+}
+
+export interface GateOptions {
+  policies: Record<string, BucketPolicy>;
+  defaultPolicy: string;
+  /** Maps a tenant id to a policy name; unknown tenants get the default. */
+  assign?: (tenantId: string) => string | undefined;
+  maxTenants?: number;
+  clock?: Clock;
+  onEvict?: (tenantId: string) => void;
+}
+
+export class LeakyGate {
+  private readonly buckets: BoundedLru<string, BucketState>;
+  private readonly policies: Map<string, BucketPolicy>;
+  private readonly clock: Clock;
+  private counters = { allowed: 0, refused: 0, evicted: 0 };
+
+  constructor(private readonly options: GateOptions) {
+    this.policies = new Map(Object.entries(options.policies));
+    for (const [name, policy] of this.policies) validatePolicy(name, policy);
+    if (!this.policies.has(options.defaultPolicy)) {
+      throw new PolicyError("default policy is not defined", options.defaultPolicy);
+    }
+    this.buckets = new BoundedLru(options.maxTenants ?? 10_000);
+    this.clock = options.clock ?? systemClock;
+  }
+
+  /**
+   * Try to spend `cost` tokens for a tenant. A cost larger than the policy's
+   * usable capacity can never succeed, so it is refused with an infinite wait
+   * instead of letting the caller retry forever on a hopeless promise.
+   */
+  admit(tenantId: string, cost = 1): Decision {
+    if (!(cost > 0) || !Number.isFinite(cost)) {
+      throw new RangeError(`cost must be a positive finite number, got ${cost}`);
+    }
+    const now = this.clock.now();
+    const bucket = this.bucketFor(tenantId, now);
+    const policy = this.policies.get(bucket.policyName)!;
+    this.refill(bucket, policy, now);
+
+    const floor = policy.floor ?? 0;
+    const usable = policy.capacity - floor;
+    if (cost > usable) {
+      this.counters.refused++;
+      return {
+        allowed: false,
+        remaining: Math.floor(bucket.tokens),
+        retryAfterMs: Number.POSITIVE_INFINITY,
+        policyName: bucket.policyName,
+      };
+    }
+
+    if (bucket.tokens - cost >= floor) {
+      bucket.tokens -= cost;
+      this.counters.allowed++;
+      return {
+        allowed: true,
+        remaining: Math.floor(bucket.tokens),
+        retryAfterMs: 0,
+        policyName: bucket.policyName,
+      };
+    }
+
+    this.counters.refused++;
+    const deficit = floor + cost - bucket.tokens;
+    const waitMs =
+      policy.refillPerSecond === 0
+        ? Number.POSITIVE_INFINITY
+        : Math.ceil((deficit / policy.refillPerSecond) * 1000);
+    return {
+      allowed: false,
+      remaining: Math.floor(bucket.tokens),
+      retryAfterMs: waitMs,
+      policyName: bucket.policyName,
+    };
+  }
+
+  /** Give tokens back, for example when a downstream call failed early. */
+  refund(tenantId: string, cost: number): void {
+    const now = this.clock.now();
+    const bucket = this.bucketFor(tenantId, now);
+    const policy = this.policies.get(bucket.policyName)!;
+    this.refill(bucket, policy, now);
+    bucket.tokens = Math.min(policy.capacity, bucket.tokens + cost);
+  }
+
+  forget(tenantId: string): boolean {
+    return this.buckets.delete(tenantId);
+  }
+
+  stats(): Readonly<typeof this.counters> & { tenants: number } {
+    return { ...this.counters, tenants: this.buckets.size };
+  }
+
+  private bucketFor(tenantId: string, now: Millis): BucketState {
+    const existing = this.buckets.get(tenantId);
+    const wanted = this.options.assign?.(tenantId) ?? this.options.defaultPolicy;
+    const policyName = this.policies.has(wanted) ? wanted : this.options.defaultPolicy;
+
+    if (existing && existing.policyName === policyName) return existing;
+
+    // A tenant that moved to another plan starts with the same fraction of a
+    // full bucket it had before, so upgrades do not hand out a free refill.
+    const previousPolicy = existing ? this.policies.get(existing.policyName) : undefined;
+    const fraction =
+      existing && previousPolicy ? existing.tokens / previousPolicy.capacity : 1;
+    const policy = this.policies.get(policyName)!;
+    const fresh: BucketState = {
+      tokens: policy.capacity * Math.min(1, Math.max(0, fraction)),
+      lastRefill: now,
+      policyName,
+    };
+    const evicted = this.buckets.set(tenantId, fresh);
+    if (evicted !== undefined) {
+      this.counters.evicted++;
+      this.options.onEvict?.(evicted);
+    }
+    return fresh;
+  }
+
+  private refill(bucket: BucketState, policy: BucketPolicy, now: Millis): void {
+    const elapsed = now - bucket.lastRefill;
+    if (elapsed <= 0) {
+      // The clock stood still or went backwards (NTP step); never mint tokens.
+      bucket.lastRefill = Math.min(bucket.lastRefill, now);
+      return;
+    }
+    const gained = (elapsed / 1000) * policy.refillPerSecond;
+    bucket.tokens = Math.min(policy.capacity, bucket.tokens + gained);
+    bucket.lastRefill = now;
+  }
+}
+
+/** Builds the conventional response headers for a decision. */
+export function toHeaders(decision: Decision, limit: number): Record<string, string> {
+  const headers: Record<string, string> = {
+    "x-ratelimit-limit": String(limit),
+    "x-ratelimit-remaining": String(Math.max(0, decision.remaining)),
+    "x-ratelimit-policy": decision.policyName,
+  };
+  if (!decision.allowed && Number.isFinite(decision.retryAfterMs)) {
+    headers["retry-after"] = String(Math.ceil(decision.retryAfterMs / 1000));
+  }
+  return headers;
+}
+
+// ---------------------------------------------------------------------------
+// Self-check. Run with `node --experimental-strip-types leaky-gate.ts`.
+// ---------------------------------------------------------------------------
+
+class ManualClock implements Clock {
+  constructor(private t: Millis = 0) {}
+  now(): Millis {
+    return this.t;
+  }
+  advance(ms: Millis): void {
+    this.t += ms;
+  }
+}
+
+function selfCheck(): void {
+  const clock = new ManualClock(1_000);
+  const evictions: string[] = [];
+  const gate = new LeakyGate({
+    policies: {
+      free: { capacity: 5, refillPerSecond: 1 },
+      team: { capacity: 50, refillPerSecond: 10, floor: 2 },
+    },
+    defaultPolicy: "free",
+    assign: (id) => (id.startsWith("team-") ? "team" : undefined),
+    maxTenants: 2,
+    clock,
+    onEvict: (id) => evictions.push(id),
+  });
+
+  for (let i = 0; i < 5; i++) {
+    const d = gate.admit("alice");
+    if (!d.allowed) throw new Error(`request ${i} should pass`);
+  }
+  const blocked = gate.admit("alice");
+  if (blocked.allowed || blocked.retryAfterMs !== 1000) {
+    throw new Error(`expected a one second wait, got ${JSON.stringify(blocked)}`);
+  }
+
+  clock.advance(2_500);
+  if (!gate.admit("alice", 2).allowed) throw new Error("refill should cover cost 2");
+
+  const huge = gate.admit("alice", 9);
+  if (huge.allowed || huge.retryAfterMs !== Number.POSITIVE_INFINITY) {
+    throw new Error("oversized cost must be refused outright");
+  }
+
+  gate.admit("team-orchard");
+  gate.admit("bob");
+  if (evictions.join() !== "alice") {
+    throw new Error(`expected alice to be evicted, saw ${evictions.join()}`);
+  }
+
+  clock.advance(-5_000);
+  const afterRewind = gate.admit("bob");
+  if (!afterRewind.allowed) throw new Error("a rewound clock must not break admission");
+
+  console.log("leaky-gate self-check passed", gate.stats());
+}
+
+if (process.argv[1] && process.argv[1].endsWith("leaky-gate.ts")) {
+  selfCheck();
+}

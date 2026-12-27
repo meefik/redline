@@ -1,0 +1,188 @@
+! lattice_heat.f90
+!
+! Two-dimensional heat conduction in a rectangular plate with a hot patch on
+! one edge, solved by Gauss-Seidel iteration with successive over-relaxation
+! (SOR) on a uniform grid. The program also reports the number of sweeps
+! needed to reach a residual tolerance for several relaxation factors, so
+! that the optimum can be located empirically and compared with the
+! theoretical estimate for a square grid.
+!
+! Build:  gfortran -O2 -std=f2008 -Wall lattice_heat.f90 -o lattice_heat
+! Run:    ./lattice_heat
+
+module plate_params
+  implicit none
+  integer, parameter :: dp = selected_real_kind(15, 307)
+  real(dp), parameter :: pi = 3.14159265358979323846_dp
+
+  ! Plate geometry and boundary values (arbitrary consistent units).
+  integer,  parameter :: nx = 81, ny = 81
+  real(dp), parameter :: t_cold = 20.0_dp
+  real(dp), parameter :: t_hot  = 180.0_dp
+  integer,  parameter :: hot_first = 28, hot_last = 54   ! indices of hot patch on the top edge
+
+  real(dp), parameter :: tol = 1.0e-6_dp
+  integer,  parameter :: max_sweeps = 20000
+end module plate_params
+
+
+module solver
+  use plate_params
+  implicit none
+  private
+  public :: set_boundaries, sor_solve, optimal_omega, centre_value
+
+contains
+
+  !> Fill the temperature array with a uniform interior guess and the
+  !> fixed boundary values. The top edge carries a hot patch; every other
+  !> boundary point is held at the cold temperature.
+  subroutine set_boundaries(t)
+    real(dp), intent(out) :: t(nx, ny)
+    integer :: i
+
+    t = t_cold
+    do i = hot_first, hot_last
+      t(i, ny) = t_hot
+    end do
+  end subroutine set_boundaries
+
+  !> One red-black free ordering is not needed here; a plain lexicographic
+  !> sweep is enough for a grid this size. Returns the largest change made
+  !> to any point during the sweep, used as the convergence measure.
+  function sweep(t, omega) result(max_change)
+    real(dp), intent(inout) :: t(nx, ny)
+    real(dp), intent(in)    :: omega
+    real(dp) :: max_change, gs, delta
+    integer  :: i, j
+
+    max_change = 0.0_dp
+    do j = 2, ny - 1
+      do i = 2, nx - 1
+        gs = 0.25_dp * (t(i-1, j) + t(i+1, j) + t(i, j-1) + t(i, j+1))
+        delta = omega * (gs - t(i, j))
+        t(i, j) = t(i, j) + delta
+        max_change = max(max_change, abs(delta))
+      end do
+    end do
+  end function sweep
+
+  !> Iterate until the largest per-sweep change drops below tol, or until
+  !> max_sweeps is reached. `converged` tells the caller which happened.
+  subroutine sor_solve(t, omega, sweeps, converged)
+    real(dp), intent(inout) :: t(nx, ny)
+    real(dp), intent(in)    :: omega
+    integer,  intent(out)   :: sweeps
+    logical,  intent(out)   :: converged
+    real(dp) :: change
+
+    converged = .false.
+    do sweeps = 1, max_sweeps
+      change = sweep(t, omega)
+      if (change < tol) then
+        converged = .true.
+        return
+      end if
+    end do
+    sweeps = max_sweeps
+  end subroutine sor_solve
+
+  !> Classical estimate for the best over-relaxation factor on a square
+  !> grid with Dirichlet boundaries: omega = 2 / (1 + sin(pi / n)).
+  pure function optimal_omega(n) result(w)
+    integer, intent(in) :: n
+    real(dp) :: w
+    w = 2.0_dp / (1.0_dp + sin(pi / real(n, dp)))
+  end function optimal_omega
+
+  pure function centre_value(t) result(v)
+    real(dp), intent(in) :: t(nx, ny)
+    real(dp) :: v
+    v = t((nx + 1) / 2, (ny + 1) / 2)
+  end function centre_value
+
+end module solver
+
+
+module report
+  use plate_params
+  implicit none
+  private
+  public :: write_profile, print_header
+
+contains
+
+  !> Write the temperature along the vertical centre line to a text file,
+  !> one row per grid point, for plotting with any tool.
+  subroutine write_profile(t, filename)
+    real(dp), intent(in) :: t(nx, ny)
+    character(len=*), intent(in) :: filename
+    integer :: unit, j, ios
+    real(dp) :: y
+
+    open(newunit=unit, file=filename, status='replace', action='write', iostat=ios)
+    if (ios /= 0) then
+      write(*, '(a)') 'could not open ' // trim(filename)
+      return
+    end if
+    write(unit, '(a)') '# y_fraction  temperature'
+    do j = 1, ny
+      y = real(j - 1, dp) / real(ny - 1, dp)
+      write(unit, '(f10.6, 2x, f12.6)') y, t((nx + 1) / 2, j)
+    end do
+    close(unit)
+  end subroutine write_profile
+
+  subroutine print_header()
+    write(*, '(a)') 'omega     sweeps   converged   centre temperature'
+    write(*, '(a)') '-----     ------   ---------   ------------------'
+  end subroutine print_header
+
+end module report
+
+
+program lattice_heat
+  use plate_params
+  use solver
+  use report
+  implicit none
+
+  real(dp), allocatable :: t(:, :)
+  real(dp) :: omegas(6), w, best_w
+  integer  :: k, sweeps, best_sweeps
+  logical  :: ok
+
+  allocate(t(nx, ny))
+
+  ! The theoretical optimum goes in the middle of the trial list so the
+  ! output shows both sides of it.
+  w = optimal_omega(nx - 1)
+  omegas = [1.00_dp, 1.50_dp, 1.80_dp, w, 1.95_dp, 1.99_dp]
+
+  call print_header()
+  best_sweeps = huge(1)
+  best_w = omegas(1)
+
+  do k = 1, size(omegas)
+    call set_boundaries(t)
+    call sor_solve(t, omegas(k), sweeps, ok)
+    write(*, '(f6.3, 3x, i7, 5x, l5, 7x, f12.6)') omegas(k), sweeps, ok, centre_value(t)
+    if (ok .and. sweeps < best_sweeps) then
+      best_sweeps = sweeps
+      best_w = omegas(k)
+    end if
+  end do
+
+  write(*, *)
+  write(*, '(a, f6.3, a, i0, a)') 'fastest trial: omega = ', best_w, &
+       ' in ', best_sweeps, ' sweeps'
+  write(*, '(a, f6.3)') 'theoretical optimum:  ', w
+
+  ! Final run with the theoretical optimum, saved for plotting.
+  call set_boundaries(t)
+  call sor_solve(t, w, sweeps, ok)
+  call write_profile(t, 'centre_profile.txt')
+  write(*, '(a, i0, a)') 'profile written after ', sweeps, ' sweeps'
+
+  deallocate(t)
+end program lattice_heat

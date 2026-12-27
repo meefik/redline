@@ -1,0 +1,283 @@
+#!/bin/bash
+# nightly-ish.sh -- backup + cleanup + "is the house still working" script
+#
+# started 2016 by me as 12 lines. now it is this. it works. DO NOT "refactor" it.
+# (Ilse, if you are reading this: I know. leave it.)
+#
+# usage: nightly-ish.sh [-n] [-v] [-s stage]
+#   -n   dry run (mostly. some bits ignore it, see FIXME at rsync_photos)
+#   -v   chatty
+#   -s   run only one stage: snap|photos|prune|health|report
+#
+# needs: rsync, sqlite3, curl, mail (bsd-mailx, NOT the other one), jq, bc
+# does NOT need: python. I tried python. python lost.
+
+set -u          # unset vars are errors. I am an adult
+# set -e        # tried this in 2019. one failing ping killed the whole backup. never again
+# set -o pipefail   # same story, plus it broke `grep -q` in a pipe. leave it off
+
+export LC_ALL=C           # because sort on the nas locale put "ä" in a different universe
+umask 077
+
+HOME_DIR="${HOME:-/home/oskar}"
+STATE_DIR="$HOME_DIR/.local/state/nightly"
+LOG="$STATE_DIR/last.log"
+LOCK="$STATE_DIR/lock"
+DEST="/mnt/vault"                      # the usb thing. sometimes not mounted. see check_vault
+DEST_SPARE="/mnt/vault2"               # the OTHER usb thing. even more sometimes
+PHOTOS_SRC="$HOME_DIR/Pictures/inbox"
+KEEP_DAYS=21
+MAX_LOG_KB=512
+ALERT_TO="oskar@example.invalid"
+NASHOST="nas.lan"
+DRY=0
+VERBOSE=0
+ONLY=""
+
+mkdir -p "$STATE_DIR" || { echo "cannot make $STATE_DIR, giving up" >&2; exit 2; }
+
+# ---- arg parsing ----------------------------------------------------------
+while getopts "nvs:" opt; do
+    case "$opt" in
+        n) DRY=1 ;;
+        v) VERBOSE=1 ;;
+        s) ONLY="$OPTARG" ;;
+        *) echo "usage: $0 [-n] [-v] [-s stage]" >&2; exit 64 ;;
+    esac
+done
+
+say() {
+    # timestamped, goes to log and (with -v) to the terminal
+    local ts
+    ts=$(date '+%F %T')
+    echo "[$ts] $*" >> "$LOG"
+    [ "$VERBOSE" = 1 ] && echo "[$ts] $*"
+}
+
+die() {
+    say "FATAL: $*"
+    send_alert "nightly FAILED: $*"
+    rm -f "$LOCK"
+    exit 1
+}
+
+# ---- lock (flock exists but the nas doesn't have it, so: this) -------------
+if [ -e "$LOCK" ]; then
+    OLDPID=$(cat "$LOCK" 2>/dev/null)
+    # kill -0 just asks "does it exist". a stale lock from a reboot has a pid that
+    # may now belong to FIREFOX. hence the comm check. found out the hard way. twice.
+    if [ -n "$OLDPID" ] && kill -0 "$OLDPID" 2>/dev/null \
+        && grep -q nightly "/proc/$OLDPID/comm" 2>/dev/null; then
+        echo "already running (pid $OLDPID)" >&2
+        exit 0
+    fi
+    say "stale lock from pid ${OLDPID:-?}, taking over"
+fi
+echo $$ > "$LOCK"
+trap 'rm -f "$LOCK"' EXIT
+
+# keep the log from eating the disk. it ate the disk once. in 2020. in march. i remember
+if [ -f "$LOG" ] && [ "$(du -k "$LOG" | cut -f1)" -gt "$MAX_LOG_KB" ]; then
+    tail -n 2000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+fi
+: > "$LOG.run"     # per-run scratch, mailed in the report
+
+# ---- alerting -------------------------------------------------------------
+send_alert() {
+    local subj="$1"
+    # old way, via the router's smtp relay. router died. ->
+    #   echo "$subj" | mail -s "$subj" "$ALERT_TO"
+    # new way: a webhook to the thing on the nas. don't ask what the thing is
+    if curl -fsS -m 10 -X POST "http://$NASHOST:8099/notify" \
+            --data-urlencode "title=$subj" \
+            --data-urlencode "body=$(tail -n 20 "$LOG")" >/dev/null 2>&1; then
+        return 0
+    fi
+    # webhook down? fall back to mail. THEN to the log. THEN to hope
+    if command -v mail >/dev/null 2>&1; then
+        tail -n 20 "$LOG" | mail -s "$subj" "$ALERT_TO" || say "mail failed too. wow"
+    else
+        say "no way to alert anyone. everything is on fire quietly"
+    fi
+}
+
+# ---- vault check ----------------------------------------------------------
+check_vault() {
+    # mountpoint -q lies when the usb drive has dropped off the bus but the stale
+    # mount is still there. so we also try to WRITE a file. paranoid but correct
+    local d="$1"
+    mountpoint -q "$d" || return 1
+    local probe="$d/.probe.$$"
+    if ! echo ok > "$probe" 2>/dev/null; then
+        return 2
+    fi
+    rm -f "$probe"
+    return 0
+}
+
+pick_dest() {
+    if check_vault "$DEST"; then
+        echo "$DEST"
+    elif check_vault "$DEST_SPARE"; then
+        say "primary vault missing, using spare"
+        echo "$DEST_SPARE"
+    else
+        echo ""
+    fi
+}
+
+# ---- stage 1: snapshots of the sqlite things --------------------------------
+stage_snap() {
+    local out="$1/db"
+    mkdir -p "$out"
+    local db base
+    for db in "$HOME_DIR/.local/share/notes/notes.db" \
+              "$HOME_DIR/.config/homeassist/ha.db" \
+              "$HOME_DIR/.local/share/recipes/recipes.sqlite"; do
+        [ -f "$db" ] || { say "skip missing $db"; continue; }
+        base=$(basename "$db")
+        # cp on a live sqlite file gives you a corrupt backup. .backup is the right way
+        # (learned this from a very sad recipe database, the lasagne one. gone.)
+        if [ "$DRY" = 1 ]; then
+            say "DRY: would snapshot $db"
+        else
+            sqlite3 "$db" ".backup '$out/$base.$(date +%Y%m%d)'" \
+                || say "WARN: snapshot of $db failed (locked?)"
+        fi
+    done
+    # integrity check on the freshest copies. this takes forever on notes.db. whatever
+    for f in "$out"/*."$(date +%Y%m%d)"; do
+        [ -f "$f" ] || continue
+        res=$(sqlite3 "$f" 'PRAGMA integrity_check;' 2>&1 | head -1)
+        [ "$res" = "ok" ] || say "WARN: integrity_check on $f says: $res"
+    done
+}
+
+# ---- stage 2: photos ------------------------------------------------------
+stage_photos() {
+    local dest="$1/photos"
+    mkdir -p "$dest"
+    [ -d "$PHOTOS_SRC" ] || { say "no photo inbox, skipping"; return 0; }
+
+    # FIXME: --dry-run here is passed but the "mv" at the bottom ignores DRY. it moved
+    # real files in test mode once. now it checks DRY. if you see this FIXME it is fixed. ignore
+    local flags="-a --partial --info=stats1 --exclude=*.tmp --exclude=Thumbs.db"
+    [ "$DRY" = 1 ] && flags="$flags --dry-run"
+    # --delete is OFF on purpose. i do not trust me
+    # shellcheck disable=SC2086
+    rsync $flags "$PHOTOS_SRC/" "$dest/" >> "$LOG.run" 2>&1
+    local rc=$?
+    case $rc in
+        0)  say "photos synced" ;;
+        23|24) say "photos: partial transfer (rc=$rc), usually files vanishing. ok" ;;
+        *)  say "photos rsync rc=$rc"; return 1 ;;
+    esac
+
+    # move originals into dated folders AFTER the sync, so the inbox stays clean
+    if [ "$DRY" = 0 ]; then
+        find "$PHOTOS_SRC" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.heic' -o -iname '*.png' \) \
+            -mtime +2 -print0 2>/dev/null | while IFS= read -r -d '' f; do
+            # `stat -c %y` is gnu. the nas is busybox. we are on the laptop here so ok
+            ym=$(date -r "$f" +%Y/%m)
+            mkdir -p "$HOME_DIR/Pictures/$ym"
+            mv -n "$f" "$HOME_DIR/Pictures/$ym/"
+        done
+    fi
+}
+
+# ---- stage 3: prune -------------------------------------------------------
+stage_prune() {
+    local root="$1"
+    # old snapshots. KEEP_DAYS but never fewer than 3 files in a dir (see "the incident")
+    local d count
+    for d in "$root"/db; do
+        [ -d "$d" ] || continue
+        count=$(find "$d" -type f | wc -l)
+        if [ "$count" -le 3 ]; then
+            say "prune: only $count files in $d, refusing to delete anything"
+            continue
+        fi
+        if [ "$DRY" = 1 ]; then
+            find "$d" -type f -mtime +"$KEEP_DAYS" -print | sed 's/^/DRY would delete: /' >> "$LOG"
+        else
+            find "$d" -type f -mtime +"$KEEP_DAYS" -delete
+        fi
+    done
+    # temp junk in my home. the -xdev is IMPORTANT. without it find wanders into /mnt
+    find "$HOME_DIR/tmp" -xdev -type f -atime +30 -size +50M -print 2>/dev/null |
+        while read -r f; do say "big old tmp file: $f"; done
+    # (deleting those automatically: no. just telling me. a long time ago it deleted a thesis)
+}
+
+# ---- stage 4: health ------------------------------------------------------
+stage_health() {
+    local free_pct
+    free_pct=$(df -P "$HOME_DIR" | awk 'NR==2 { gsub("%","",$5); print 100-$5 }')
+    say "home free: ${free_pct}%"
+    [ "${free_pct:-100}" -lt 10 ] && send_alert "home disk below 10% free ($free_pct%)"
+
+    # is the nas answering? ping -W is seconds on linux, ms on bsd. we are linux. ok
+    if ! ping -c1 -W2 "$NASHOST" >/dev/null 2>&1; then
+        say "nas not answering ping"
+        # sometimes it ignores ping but is fine. try the port before panicking
+        if (exec 3<>"/dev/tcp/$NASHOST/22") 2>/dev/null; then
+            say "...but ssh port open. it is just sulking"
+        else
+            send_alert "nas unreachable"
+        fi
+    fi
+
+    # the temperature of the thing in the cupboard (a pi with a sensor, don't ask)
+    local temp
+    temp=$(curl -fsS -m 5 "http://pi-cupboard.lan/temp.json" 2>/dev/null | jq -r '.celsius // empty')
+    if [ -n "$temp" ]; then
+        say "cupboard temp: ${temp}C"
+        # bc because bash can't do floats and i refuse to learn awk printf rounding again
+        if [ "$(echo "$temp > 38.5" | bc -l)" = 1 ]; then
+            send_alert "cupboard is ${temp}C. the nas is cooking"
+        fi
+    fi
+}
+
+# ---- stage 5: report ------------------------------------------------------
+stage_report() {
+    local errs
+    errs=$(grep -cE 'WARN|FATAL|rc=[1-9]' "$LOG.run" "$LOG" 2>/dev/null | awk -F: '{s+=$2} END {print s+0}')
+    say "report: $errs warnings this run (cumulative over log, yes it is wrong)"
+    # TODO: make the count per-run. it is not per-run. i know
+}
+
+# ---- main -------------------------------------------------------------------
+run_stage() {
+    local name="$1"
+    shift
+    if [ -n "$ONLY" ] && [ "$ONLY" != "$name" ]; then
+        return 0
+    fi
+    say "== stage: $name =="
+    "$@" || say "stage $name returned non-zero"
+}
+
+say "---- start (dry=$DRY, pid $$) ----"
+
+# commented out experiments, kept for the archaeologists:
+#   run_stage zfs   zfs_snapshots          # nope. no zfs on this laptop. i dreamed it
+#   run_stage cloud rclone_to_somewhere    # costs money. the answer is always "no"
+
+TARGET=$(pick_dest)
+if [ -z "$TARGET" ]; then
+    # health and report don't need the vault so they still run
+    say "no vault available at all"
+    run_stage health stage_health
+    send_alert "no backup vault mounted"
+    die "cannot back up: no destination"
+fi
+
+run_stage snap   stage_snap   "$TARGET"
+run_stage photos stage_photos "$TARGET"
+run_stage prune  stage_prune  "$TARGET"
+run_stage health stage_health
+run_stage report stage_report
+
+say "---- done ----"
+exit 0

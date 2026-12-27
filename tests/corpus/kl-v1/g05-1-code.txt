@@ -1,0 +1,214 @@
+# warranty_survival.R
+#
+# Kaplan-Meier, log-rank and a hand-rolled Cox partial likelihood for
+# time-to-first-claim on extended warranties. Written without the survival
+# package on purpose: the claims group runs this on a locked-down server
+# where only base R is installed.
+#
+# Usage:  Rscript warranty_survival.R [n_policies] [seed]
+
+args <- commandArgs(trailingOnly = TRUE)
+n_policies <- if (length(args) >= 1) as.integer(args[1]) else 1200L
+seed <- if (length(args) >= 2) as.integer(args[2]) else 4417L
+set.seed(seed)
+
+# ---------------------------------------------------------------------------
+# Data simulation
+# ---------------------------------------------------------------------------
+
+# Weibull baseline (shape 1.35, scale 52 months) with a proportional effect
+# of product tier and a seller-specific frailty. Administrative censoring at
+# 60 months plus a random lapse process.
+simulate_policies <- function(n) {
+  tier <- sample(c("basic", "plus", "pro"), n, replace = TRUE,
+                 prob = c(0.5, 0.33, 0.17))
+  seller <- sample(sprintf("S%02d", 1:12), n, replace = TRUE)
+  age_at_sale <- round(rgamma(n, shape = 4, rate = 0.1))
+  frailty <- exp(rnorm(12, 0, 0.25))
+  names(frailty) <- sprintf("S%02d", 1:12)
+
+  beta_tier <- c(basic = 0, plus = -0.30, pro = -0.62)
+  beta_age <- 0.011
+  lp <- beta_tier[tier] + beta_age * (age_at_sale - 40) + log(frailty[seller])
+
+  shape <- 1.35
+  scale <- 52
+  u <- runif(n)
+  # Inverse transform of S(t) = exp(-(t/scale)^shape * exp(lp)).
+  t_event <- scale * (-log(u) / exp(lp))^(1 / shape)
+
+  t_lapse <- rexp(n, rate = 1 / 140)
+  t_admin <- rep(60, n)
+  t_obs <- pmin(t_event, t_lapse, t_admin)
+  status <- as.integer(t_event <= pmin(t_lapse, t_admin))
+
+  data.frame(id = seq_len(n), tier = factor(tier, levels = c("basic", "plus", "pro")),
+             seller = seller, age = age_at_sale,
+             time = round(t_obs, 2), status = status,
+             stringsAsFactors = FALSE)
+}
+
+# ---------------------------------------------------------------------------
+# Kaplan-Meier
+# ---------------------------------------------------------------------------
+
+km_fit <- function(time, status) {
+  ord <- order(time)
+  time <- time[ord]
+  status <- status[ord]
+  ut <- sort(unique(time[status == 1]))
+  n_total <- length(time)
+  res <- data.frame(time = ut, n_risk = NA_real_, n_event = NA_real_,
+                    surv = NA_real_, se = NA_real_)
+  s <- 1
+  gw <- 0  # Greenwood running sum
+  for (i in seq_along(ut)) {
+    at_risk <- sum(time >= ut[i])
+    d <- sum(time == ut[i] & status == 1)
+    s <- s * (1 - d / at_risk)
+    if (at_risk > d) gw <- gw + d / (at_risk * (at_risk - d))
+    res[i, ] <- c(ut[i], at_risk, d, s, s * sqrt(gw))
+  }
+  res$lower <- pmax(0, res$surv - 1.96 * res$se)
+  res$upper <- pmin(1, res$surv + 1.96 * res$se)
+  attr(res, "n") <- n_total
+  res
+}
+
+km_at <- function(fit, t) {
+  idx <- which(fit$time <= t)
+  if (length(idx) == 0) return(1)
+  fit$surv[max(idx)]
+}
+
+km_median <- function(fit) {
+  below <- which(fit$surv <= 0.5)
+  if (length(below) == 0) return(NA_real_)
+  fit$time[min(below)]
+}
+
+# ---------------------------------------------------------------------------
+# Log-rank test for k groups
+# ---------------------------------------------------------------------------
+
+logrank_test <- function(time, status, group) {
+  group <- factor(group)
+  k <- nlevels(group)
+  ut <- sort(unique(time[status == 1]))
+  O <- numeric(k)
+  E <- numeric(k)
+  V <- matrix(0, k, k)
+  for (tt in ut) {
+    at_risk <- time >= tt
+    n <- sum(at_risk)
+    d <- sum(time == tt & status == 1)
+    nj <- tapply(at_risk, group, sum)
+    nj[is.na(nj)] <- 0
+    dj <- tapply(time == tt & status == 1, group, sum)
+    dj[is.na(dj)] <- 0
+    O <- O + dj
+    E <- E + d * nj / n
+    if (n > 1) {
+      f <- d * (n - d) / (n^2 * (n - 1))
+      V <- V + f * (diag(n * nj, k) - outer(nj, nj))
+    }
+  }
+  # Drop the last group to make V invertible.
+  z <- (O - E)[-k]
+  chisq <- as.numeric(t(z) %*% solve(V[-k, -k, drop = FALSE]) %*% z)
+  list(chisq = chisq, df = k - 1, p = pchisq(chisq, k - 1, lower.tail = FALSE),
+       observed = O, expected = E)
+}
+
+# ---------------------------------------------------------------------------
+# Cox partial likelihood (Breslow ties), Newton-Raphson
+# ---------------------------------------------------------------------------
+
+cox_fit <- function(time, status, X, max_iter = 25, tol = 1e-9) {
+  X <- as.matrix(X)
+  p <- ncol(X)
+  beta <- rep(0, p)
+  ut <- sort(unique(time[status == 1]))
+  loglik_old <- -Inf
+
+  for (iter in seq_len(max_iter)) {
+    eta <- as.vector(X %*% beta)
+    w <- exp(eta)
+    ll <- 0
+    grad <- numeric(p)
+    info <- matrix(0, p, p)
+
+    for (tt in ut) {
+      risk <- time >= tt
+      ev <- which(time == tt & status == 1)
+      d <- length(ev)
+      s0 <- sum(w[risk])
+      s1 <- colSums(w[risk] * X[risk, , drop = FALSE])
+      s2 <- crossprod(X[risk, , drop = FALSE] * w[risk], X[risk, , drop = FALSE])
+      xbar <- s1 / s0
+      ll <- ll + sum(eta[ev]) - d * log(s0)
+      grad <- grad + colSums(X[ev, , drop = FALSE]) - d * xbar
+      info <- info + d * (s2 / s0 - outer(xbar, xbar))
+    }
+
+    if (abs(ll - loglik_old) < tol) break
+    loglik_old <- ll
+    step <- solve(info, grad)
+    # Plain Newton steps: with three well-scaled covariates the partial
+    # likelihood is concave enough that step-halving never triggered in testing.
+    beta <- beta + step
+  }
+
+  vcov <- solve(info)
+  se <- sqrt(diag(vcov))
+  out <- data.frame(coef = beta, hr = exp(beta), se = se,
+                    z = beta / se, p = 2 * pnorm(-abs(beta / se)),
+                    lo = exp(beta - 1.96 * se), hi = exp(beta + 1.96 * se))
+  rownames(out) <- colnames(X)
+  attr(out, "loglik") <- ll
+  attr(out, "iterations") <- iter
+  out
+}
+
+# ---------------------------------------------------------------------------
+# Reporting
+# ---------------------------------------------------------------------------
+
+print_km_table <- function(fit, label, horizons = c(12, 24, 36, 48)) {
+  cat(sprintf("\n%s (n = %d)\n", label, attr(fit, "n")))
+  for (h in horizons) {
+    s <- km_at(fit, h)
+    idx <- max(c(which(fit$time <= h), 1))
+    cat(sprintf("  P(no claim by month %2d) = %.3f  [%.3f, %.3f]\n",
+                h, s, fit$lower[idx], fit$upper[idx]))
+  }
+  med <- km_median(fit)
+  cat(sprintf("  median time to claim: %s\n",
+              if (is.na(med)) "not reached" else sprintf("%.1f months", med)))
+}
+
+main <- function() {
+  d <- simulate_policies(n_policies)
+  cat(sprintf("Simulated %d policies, seed %d; %d claims (%.1f%%)\n",
+              nrow(d), seed, sum(d$status), 100 * mean(d$status)))
+
+  for (lv in levels(d$tier)) {
+    sub <- d[d$tier == lv, ]
+    print_km_table(km_fit(sub$time, sub$status), paste("Tier:", lv))
+  }
+
+  lr <- logrank_test(d$time, d$status, d$tier)
+  cat(sprintf("\nLog-rank across tiers: chi2 = %.2f on %d df, p = %.4g\n",
+              lr$chisq, lr$df, lr$p))
+
+  X <- cbind(plus = as.numeric(d$tier == "plus"),
+             pro = as.numeric(d$tier == "pro"),
+             age_dec = (d$age - 40) / 10)
+  fit <- cox_fit(d$time, d$status, X)
+  cat(sprintf("\nCox model (Breslow), %d iterations, log-lik %.2f\n",
+              attr(fit, "iterations"), attr(fit, "loglik")))
+  print(round(fit, 4))
+  cat("\nTrue generating values: plus HR 0.741, pro HR 0.538, age per decade HR 1.116\n")
+}
+
+main()

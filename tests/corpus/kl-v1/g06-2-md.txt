@@ -1,0 +1,261 @@
+# Runbook: Failing over the `ledger-pg` cluster
+
+**Owner:** data-platform on-call
+**Last rehearsed:** 2026-10-28 (Ingeborg Sandvik, Wei-Lun Achterberg)
+**Applies to:** the Postgres 16 cluster `ledger-pg`, three members, Patroni-managed, etcd-backed
+**Estimated duration:** 6 to 15 minutes planned, up to 40 minutes unplanned
+
+> Read the whole page once before typing anything. The order of operations matters, and two of the steps cannot be undone.
+
+## 0. Inventory
+
+| Host | Role (normal) | Zone | Address | Data volume |
+|---|---|---|---|---|
+| `lpg-a1` | leader | zone-a | `10.61.8.11` | `/dev/nvme1n1`, 3.2 TB, mounted `/var/lib/pgsql/16` |
+| `lpg-b1` | sync standby | zone-b | `10.61.9.11` | same layout |
+| `lpg-c1` | async standby | zone-c | `10.61.10.11` | same layout, plus a 6-hour delayed replica slot |
+
+Supporting components:
+
+- **etcd** quorum on `10.61.8.5`, `10.61.9.5`, `10.61.10.5`, client port `2379`.
+- **PgBouncer** on `10.61.8.20` and `10.61.9.20`, pool mode `transaction`, listening on `6432`.
+- **Virtual address** `10.61.0.50` is managed by `vip-manager` and always follows the leader. Applications connect here, never to a host address.
+
+Check cluster health first:
+
+```bash
+patronictl -c /etc/patroni/ledger.yml list
+```
+
+Expected output (the lag column is in MB):
+
+```
++ Cluster: ledger-pg (7331905548102214701) ---+----+-----------+
+| Member | Host         | Role         | State     | TL | Lag in MB |
++--------+--------------+--------------+-----------+----+-----------+
+| lpg-a1 | 10.61.8.11   | Leader       | running   | 14 |           |
+| lpg-b1 | 10.61.9.11   | Sync Standby | streaming | 14 |         0 |
+| lpg-c1 | 10.61.10.11  | Replica      | streaming | 14 |         3 |
++--------+--------------+--------------+-----------+----+-----------+
+```
+
+If any member is not `streaming` or lag on the sync standby is above 16 MB, **stop** and go to [section 6](#6-when-the-standby-is-not-ready).
+
+## 1. Decide which kind of failover this is
+
+| Situation | Procedure | Data loss possible? |
+|---|---|---|
+| Leader is healthy; you want it off (maintenance, kernel patch) | **Switchover**, section 2 | No |
+| Leader is unreachable but disk is intact | **Failover**, section 3 | Up to the async lag; none if sync standby is promoted |
+| Leader disk or zone is lost | **Failover**, section 3, then section 5 | Same as above |
+| Both leader and sync standby are lost | Section 4, restore from backup | Yes, up to the last archived WAL segment |
+
+A switchover is *always* preferred when you have the choice. Do not use `failover` on a healthy leader to save time; it skips the checkpoint and forces the old leader to rewind.
+
+## 2. Planned switchover
+
+1. Announce in `#ledger-ops`: "Switchover of ledger-pg starting, expect 5 to 15 s of write errors."
+2. Pause the batch settlement job, which holds long transactions and would delay the switchover:
+
+   ```bash
+   kubectl -n ledger scale deploy/settlement-batch --replicas=0
+   kubectl -n ledger rollout status deploy/settlement-batch
+   ```
+
+3. Confirm no transaction older than 60 seconds on the leader:
+
+   ```sql
+   SELECT pid, now() - xact_start AS age, left(query, 60) AS q
+   FROM pg_stat_activity
+   WHERE xact_start < now() - interval '60 seconds'
+     AND state <> 'idle'
+   ORDER BY age DESC;
+   ```
+
+   - Zero rows: continue.
+   - Rows present and younger than 5 minutes: wait.
+   - Rows present and older: ask the owner, then `SELECT pg_terminate_backend(<pid>);` for each. Record the pids in the incident channel.
+
+4. Run the switchover, naming the target explicitly so Patroni does not choose for you:
+
+   ```bash
+   patronictl -c /etc/patroni/ledger.yml switchover ledger-pg \
+     --leader lpg-a1 --candidate lpg-b1 --scheduled now --force
+   ```
+
+5. Watch the output. A healthy run prints `Successfully switched over to "lpg-b1"` within about 8 seconds. Then verify:
+
+   ```bash
+   patronictl -c /etc/patroni/ledger.yml list
+   psql "host=10.61.0.50 port=5432 dbname=ledger user=ops" -Atc "select pg_is_in_recovery(), inet_server_addr();"
+   ```
+
+   The answer must be `f|10.61.9.11`. If it says `10.61.8.11`, the virtual address has not moved; see the troubleshooting table.
+
+6. Re-enable the batch job and make a note of the new timeline number (it will be 15).
+
+### Troubleshooting a switchover
+
+| Symptom | Likely cause | Action |
+|---|---|---|
+| `Switchover failed, details: 503, Switchover could only be performed on a leader` | Wrong `--leader` argument | Rerun with the member shown as `Leader` in `list` |
+| Candidate stays `starting` for more than 30 s | Candidate is replaying a long WAL backlog | `psql -h 10.61.9.11 -c "select pg_last_wal_replay_lsn(), pg_last_wal_receive_lsn();"`; wait until they match |
+| VIP still on old leader | `vip-manager` lost its etcd watch | `systemctl restart vip-manager` on **both** hosts, new leader first |
+| Old leader will not rejoin | Divergent timeline | Section 5 |
+
+## 3. Unplanned failover
+
+Patroni should do this automatically within `ttl` (30 s) plus `loop_wait` (10 s). Only intervene by hand if 90 seconds have passed and there is still no leader.
+
+### 3.1 Establish what is true
+
+```bash
+for h in 10.61.8.11 10.61.9.11 10.61.10.11; do
+  echo "== $h"
+  timeout 3 pg_isready -h "$h" -p 5432 || echo "no answer"
+done
+etcdctl --endpoints=10.61.8.5:2379,10.61.9.5:2379,10.61.10.5:2379 endpoint health
+etcdctl --endpoints=10.61.8.5:2379 get /service/ledger-pg/leader --print-value-only
+```
+
+Three results matter:
+
+- etcd unhealthy on two or more endpoints: **Patroni cannot promote**. Fix etcd first (see `runbooks/etcd-quorum.md`), because forcing a promote without it is how you get two leaders.
+- etcd healthy, leader key empty: Patroni is deliberately not promoting. Run `patronictl list` and read the state column for a reason; it commonly says `nofailover` on the sync standby after a maintenance flag.
+- etcd healthy, leader key names a host that does not answer: the key has not expired yet. Wait for the ttl.
+
+### 3.2 Manual promotion
+
+Only if section 3.1 shows etcd is healthy and Patroni has not acted:
+
+```bash
+patronictl -c /etc/patroni/ledger.yml failover ledger-pg --candidate lpg-b1 --force
+```
+
+If the cluster has `synchronous_mode_strict: true`, the failover is refused for any candidate that is not the sync standby, which is what you want. If it is refused with `candidate is not synchronous`, do not override. Check which standby is the sync one:
+
+```bash
+patronictl -c /etc/patroni/ledger.yml list --extended | grep -i sync
+```
+
+### 3.3 After promotion
+
+Check three things, in order.
+
+1. **New leader accepts writes.**
+
+   ```sql
+   BEGIN; CREATE TEMP TABLE _probe(x int); INSERT INTO _probe VALUES (1); ROLLBACK;
+   SHOW transaction_read_only;
+   ```
+
+2. **PgBouncer has reconnected.** Its pools hold stale server connections to the old leader.
+
+   ```bash
+   psql -h 10.61.8.20 -p 6432 -U pgbouncer pgbouncer -c "RECONNECT;"
+   psql -h 10.61.9.20 -p 6432 -U pgbouncer pgbouncer -c "RECONNECT;"
+   psql -h 10.61.8.20 -p 6432 -U pgbouncer pgbouncer -c "SHOW SERVERS;" | head
+   ```
+
+3. **Replication slots exist on the new leader.** The delayed replica `lpg-c1` uses slot `c1_delayed`; Patroni recreates permanent slots, but only if they are declared in the dynamic config.
+
+   ```sql
+   SELECT slot_name, active, restart_lsn FROM pg_replication_slots;
+   ```
+
+   A missing `c1_delayed` means the 6-hour replica is detached. Do not recreate it by hand; open a ticket, because the replica needs a fresh base backup if its WAL has already been recycled.
+
+## 4. Both leader and sync standby lost
+
+This is rare and will cost data. Stop and page the incident commander before proceeding, then follow this order.
+
+1. Freeze writers: scale all `ledger` deployments to zero.
+2. On `lpg-c1`, the only survivor, note how far it got:
+
+   ```sql
+   SELECT pg_last_wal_replay_lsn(), pg_last_xact_replay_timestamp();
+   ```
+
+3. Compare with the last archived segment in object storage:
+
+   ```bash
+   pgbackrest --stanza=ledger info
+   pgbackrest --stanza=ledger archive-get 0000000E0000003A000000F2 /tmp/seg_probe
+   ```
+
+   Whichever of the two is further along is your recovery source. Write the numbers on the incident ticket; the business will ask what was lost, in transactions, and you need to answer in those terms.
+4. Promote the survivor, accepting the loss:
+
+   ```bash
+   patronictl -c /etc/patroni/ledger.yml failover ledger-pg --candidate lpg-c1 --force
+   ```
+
+5. Rebuild the other two members from scratch; see section 5.
+
+## 5. Rejoining or rebuilding a member
+
+For the old leader after a failover, first try rewind, which is fast (minutes) and needs `wal_log_hints = on` or data checksums, both of which are enabled on this cluster.
+
+```bash
+systemctl stop patroni
+sudo -u postgres patronictl -c /etc/patroni/ledger.yml reinit ledger-pg lpg-a1 --force
+```
+
+`reinit` chooses rewind when it can and falls back to a full `pgbackrest` restore when it cannot. A full restore of 3.2 TB takes about 38 minutes over the zone link, measured on 2026-10-28.
+
+Verify the rejoined member:
+
+```bash
+patronictl -c /etc/patroni/ledger.yml list
+```
+
+All three must read `streaming`, the same timeline, with lag under 16 MB, before you declare the incident over.
+
+### 5.1 When rewind is refused
+
+You will see something like:
+
+```
+pg_rewind: error: could not find common ancestor of the source and target cluster's timelines
+```
+
+This means the old leader wrote past the point where the new timeline forked **and** the necessary WAL was removed. It is not recoverable by rewind. Use the full restore path. Before you wipe the old data directory, copy `/var/lib/pgsql/16/log` and `pg_wal` to `/srv/forensics/<incident-id>/`; the divergent transactions in those files are the only record of what was committed on the lost timeline.
+
+## 6. When the standby is not ready
+
+If the sync standby is behind, switching over will block until it catches up, and failing over will lose the gap. Check:
+
+```sql
+SELECT application_name, state, sync_state,
+       pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS bytes_behind
+FROM pg_stat_replication;
+```
+
+| `bytes_behind` | Action |
+|---|---|
+| under 16 MB | proceed |
+| 16 MB to 1 GB | wait and re-check every 30 s; look for a long-running query on the standby holding back replay (`hot_standby_feedback` is off, so it will be cancelled after `max_standby_streaming_delay` of 30 s) |
+| above 1 GB | do not switch over; escalate, because something is wrong with the network, the disk or the standby itself |
+
+## 7. After any failover
+
+- [ ] Update the status page and close the maintenance banner.
+- [ ] Verify the nightly `pgbackrest` job targets the new leader (it should follow the VIP; check `/var/log/pgbackrest/ledger-backup.log` tomorrow).
+- [ ] Record the new timeline, the duration of write unavailability, and the number of terminated backends in the incident ticket.
+- [ ] If the failover was unplanned, schedule a rehearsal for the exact failure mode within 14 days.
+- [ ] Confirm alerts for `lpg-a1` are not silenced beyond 24 hours.
+
+## Appendix: Settings that this runbook depends on
+
+| Setting | Value | Where |
+|---|---|---|
+| `ttl` | 30 | Patroni DCS |
+| `loop_wait` | 10 | Patroni DCS |
+| `retry_timeout` | 10 | Patroni DCS |
+| `maximum_lag_on_failover` | 1048576 | Patroni DCS (bytes) |
+| `synchronous_mode` | true | Patroni DCS |
+| `synchronous_mode_strict` | true | Patroni DCS |
+| `wal_log_hints` | on | `postgresql.conf` |
+| `max_standby_streaming_delay` | 30s | `postgresql.conf` |
+
+If you change any of them, change this table in the same commit.

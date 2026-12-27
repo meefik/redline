@@ -1,0 +1,218 @@
+# Harbourlight Event API Guide
+
+Harbourlight publishes domain events about orders, payments and fulfilment to
+your systems as they happen. This guide explains the event envelope, how to
+subscribe, how delivery and retries work, and how to verify that an event really
+came from us. It assumes you have already created a workspace and can open the
+console.
+
+## Overview
+
+An event is a small JSON document that says something has happened: an order was
+placed, a refund was issued, a parcel left the warehouse. You choose one of two
+delivery methods.
+
+- **Webhooks**: we make an HTTPS `POST` to an endpoint you control.
+- **Stream**: you read events from a durable, ordered log using a cursor.
+
+Most teams start with webhooks because they need nothing beyond a web server.
+Teams with high volume or strict ordering needs move to the stream. You can use
+both for the same subscription during a migration.
+
+## The envelope
+
+Every event has the same outer shape, whatever its type.
+
+```json
+{
+  "id": "ev_7Qh2mN4xTz",
+  "type": "order.placed",
+  "version": "2025-09-01",
+  "created": "2026-02-11T18:04:22.481Z",
+  "workspace": "ws_cormorant",
+  "sequence": 884201,
+  "data": {
+    "order_id": "ord_4821",
+    "customer_id": "cus_190",
+    "total": { "amount": 8450, "currency": "USD" },
+    "lines": [
+      { "sku": "KETTLE-ENM-1L", "quantity": 1, "unit_price": 4950 },
+      { "sku": "MUG-STONE-6", "quantity": 2, "unit_price": 1750 }
+    ]
+  }
+}
+```
+
+| Field       | Meaning                                                                  |
+|-------------|--------------------------------------------------------------------------|
+| `id`        | Unique and stable. A redelivery carries the same `id`.                   |
+| `type`      | Dotted name, `<resource>.<past-tense verb>`.                             |
+| `version`   | The schema version of `data`. Pinned per subscription.                   |
+| `created`   | When the change happened in our system, not when it was delivered.       |
+| `sequence`  | Strictly increasing within a workspace; gaps are possible.               |
+| `data`      | Type-specific body. Never null, may be an empty object.                  |
+
+Use `id` as your idempotency key. Never assume that two events with the same
+`type` arrive in `sequence` order over webhooks; see the delivery section.
+
+## Event types
+
+| Type                  | Sent when                                           |
+|-----------------------|-----------------------------------------------------|
+| `order.placed`        | A customer completes checkout.                      |
+| `order.cancelled`     | An order is cancelled before dispatch.              |
+| `payment.captured`    | Funds were taken successfully.                      |
+| `payment.failed`      | A capture attempt was declined or timed out.        |
+| `refund.issued`       | A full or partial refund was created.               |
+| `parcel.dispatched`   | A parcel handed to a carrier.                       |
+| `parcel.delivered`    | The carrier confirmed delivery.                     |
+| `inventory.low`       | Stock for a SKU fell below its threshold.           |
+
+The full catalogue, with a JSON Schema for each `data` object, lives in the
+console under Developers, then Schemas.
+
+## Subscribing with webhooks
+
+Create a subscription in the console or through the API:
+
+```bash
+curl -X POST https://api.harbourlight.example/v1/subscriptions \
+  -H "Authorization: Bearer hl_sk_test_4f19" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://hooks.example-shop.test/harbourlight",
+    "types": ["order.placed", "payment.captured", "parcel.*"],
+    "version": "2025-09-01",
+    "description": "Fulfilment service"
+  }'
+```
+
+The response contains a `signing_secret` that begins with `whsec_`. It is shown
+once. Store it in your secret manager, not in source control.
+
+A trailing `.*` selects every type of a resource. An empty `types` list is
+rejected; we do not offer an "everything" subscription because it makes later
+schema changes risky.
+
+### What your endpoint must do
+
+1. Read the raw request body before any JSON parsing.
+2. Verify the signature (next section).
+3. Return a `2xx` status within 10 seconds. Do the real work asynchronously.
+4. Record the event `id` so that a duplicate is acknowledged but not reprocessed.
+
+Anything other than `2xx`, including redirects and timeouts, counts as a failed
+attempt.
+
+## Verifying signatures
+
+Each request carries a header:
+
+```
+Harbourlight-Signature: t=1770833062,v1=5b0c9e...d41f
+```
+
+`t` is a Unix timestamp in seconds. `v1` is a hex-encoded HMAC-SHA256 over the
+string `"<t>.<raw body>"`, keyed with your signing secret. Reject any request
+whose timestamp differs from your clock by more than five minutes; that blocks
+replays of captured traffic.
+
+```python
+import hashlib
+import hmac
+import time
+
+
+def verify(header: str, raw_body: bytes, secret: str, tolerance: int = 300) -> bool:
+    parts = dict(item.split("=", 1) for item in header.split(","))
+    timestamp = int(parts["t"])
+    if abs(time.time() - timestamp) > tolerance:
+        return False
+    signed = f"{timestamp}.".encode() + raw_body
+    expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, parts["v1"])
+```
+
+During secret rotation the header may contain two `v1` values. Accept the
+request if either one matches.
+
+## Delivery and retries
+
+We deliver each event **at least once**. Duplicates are normal, so your handler
+must be idempotent. Failed attempts are retried on this schedule:
+
+| Attempt | Delay after previous failure |
+|---------|------------------------------|
+| 2       | 30 seconds                   |
+| 3       | 5 minutes                    |
+| 4       | 30 minutes                   |
+| 5       | 2 hours                      |
+| 6       | 8 hours                      |
+| 7       | 24 hours                     |
+
+After the seventh failure the event is parked as `exhausted` and the
+subscription is marked `degraded`. When an endpoint fails every delivery for
+72 hours, we disable the subscription and email the workspace owners. You can
+replay parked events from the console for 30 days.
+
+Ordering is not guaranteed over webhooks, because retries and parallel workers
+can reorder deliveries. If your logic depends on order, compare `sequence`
+values and ignore an event older than the state you already hold. For example, a
+`parcel.dispatched` that arrives after `parcel.delivered` for the same parcel
+should be stored but must not move the status backwards.
+
+## Reading the stream
+
+The stream gives you ordered, replayable access. Each subscription has a named
+consumer group, and the server remembers your position.
+
+```bash
+curl "https://api.harbourlight.example/v1/stream?group=fulfilment&max=100&wait=20" \
+  -H "Authorization: Bearer hl_sk_test_4f19"
+```
+
+The response is a batch plus a cursor:
+
+```json
+{
+  "events": [ { "id": "ev_7Qh2mN4xTz", "sequence": 884201 } ],
+  "cursor": "c_0f3d9a",
+  "more": true
+}
+```
+
+Acknowledge a batch by posting its cursor to `/v1/stream/ack`. Unacknowledged
+batches are redelivered after a 60 second visibility window. Within one
+workspace the stream is strictly ordered by `sequence`, and events are kept for
+14 days.
+
+## Versioning
+
+The `version` of a subscription is pinned, so new fields never surprise you.
+We make additive changes (new optional fields, new event types) inside a version
+and only break shape in a new one. Write consumers that ignore unknown fields.
+Upgrade by creating a second subscription with the new version, running both for
+a day while you compare, then deleting the old one.
+
+## Testing locally
+
+The CLI can forward live test-mode events to a local port:
+
+```bash
+harbourlight listen --forward-to localhost:4000/hooks --types order.placed
+harbourlight trigger order.placed --count 3
+```
+
+The `trigger` command emits synthetic events signed with your test secret. They
+carry `"livemode": false` inside the envelope and never reach live endpoints.
+
+## Troubleshooting
+
+- **Signature mismatch.** Most often a framework parsed and re-serialised the
+  body before you hashed it. Hash the raw bytes.
+- **Events stop arriving.** Check the subscription status in the console. A
+  `degraded` or `disabled` state means repeated failures.
+- **Duplicate side effects.** Store processed `id` values for at least as long as
+  the longest retry window, which is a little over 35 hours.
+- **Missing sequence numbers.** Gaps happen when events are filtered out of your
+  subscription. They do not mean data loss.

@@ -1,0 +1,135 @@
+# Preparation of (2S)-N-Benzyl-2-[(3-bromo-4-methoxyphenyl)sulfonamido]-4-methylpentanamide via a Mixed-Anhydride Coupling
+
+**Laboratory notebook write-up, series PK-17 (entries 17.31 to 17.38)**
+Scale: 12.0 mmol. Isolated yield of the title compound: 4.31 g (72%). Analyst: R. Teodorescu-Lindqvist, supervised by Dr M. Achterberg.
+
+> Summary: L-leucine is sulfonylated under Schotten-Baumann conditions, the acid is activated as an isobutyl mixed anhydride, and the activated species is trapped with benzylamine. The route avoids a carbodiimide and the urea by-product that complicated the 17.22 batch. The sequence was run twice at this scale; both runs are reported.
+
+## 1. Overall scheme
+
+```text
+L-Leucine + ArSO2Cl --(Na2CO3, H2O/dioxane, 0 C -> rt)--> Intermediate A (acid)
+Intermediate A + iBuOCOCl --(NMM, THF, -15 C)--> mixed anhydride
+mixed anhydride + BnNH2 --(THF, -15 C -> rt)--> Title compound (B)
+```
+
+Where Ar is 3-bromo-4-methoxyphenyl.
+
+| Code | Compound | Role | MW (g/mol) |
+|---|---|---|---|
+| SM-1 | L-leucine | substrate | 131.17 |
+| SM-2 | 3-bromo-4-methoxybenzenesulfonyl chloride | sulfonylating agent | 285.54 |
+| A | (2S)-2-[(3-bromo-4-methoxyphenyl)sulfonamido]-4-methylpentanoic acid | intermediate | 380.26 |
+| B | title amide | product | 469.40 |
+
+## 2. Step 1: sulfonamide formation (A)
+
+### 2.1 Reagents
+
+| Reagent | Amount | mmol | Equiv. | Notes |
+|---|---|---|---|---|
+| L-leucine | 1.57 g | 12.0 | 1.00 | dried over P2O5 overnight |
+| Sodium carbonate | 3.18 g | 30.0 | 2.50 | anhydrous |
+| Water | 30 mL | - | - | deionised |
+| 1,4-Dioxane | 20 mL | - | - | peroxide test negative |
+| ArSO2Cl (SM-2) | 3.77 g | 13.2 | 1.10 | beige solid, used as received |
+| 2 M HCl | about 45 mL | - | - | to pH 1 to 2 |
+| Ethyl acetate | 3 x 50 mL | - | - | extraction |
+
+### 2.2 Procedure
+
+1. Dissolve leucine and sodium carbonate in water in a 250 mL three-neck flask. Add dioxane. Cool to 0 C (ice bath); the solution turns slightly cloudy.
+2. Add the sulfonyl chloride in four portions over 20 minutes. The internal temperature should not exceed 5 C. A thick white suspension forms after the third portion.
+3. Remove the bath and stir at room temperature for 14 h. TLC (SiO2, EtOAc/hexane 1:1, ninhydrin) showed no free leucine at 12 h.
+4. Concentrate on a rotary evaporator (35 C, 60 mbar) to remove dioxane, giving about 35 mL of aqueous phase.
+5. Wash with diethyl ether (2 x 25 mL) to remove unreacted sulfonyl chloride and its hydrolysis by-products; discard the ether.
+6. Cool the aqueous layer in an ice bath and acidify with 2 M HCl to pH 1 to 2 (use a pH meter; a paper strip over-reads at this ionic strength). A gummy white solid separates.
+7. Extract with ethyl acetate (3 x 50 mL). Wash the combined organic phase with brine (50 mL), dry over MgSO4, filter and concentrate.
+8. Triturate the residual foam with 30 mL of hexane/ether (9:1), filter, and dry in vacuo (0.1 mbar, 40 C, 6 h).
+
+**Result:** 4.28 g of A (93.8% of theory) as a white powder, mp 118 to 120 C. The material was carried forward without chromatography.
+
+### 2.3 Characterisation of A
+
+| Technique | Data |
+|---|---|
+| 1H NMR (400 MHz, CDCl3) | delta 7.98 (d, J = 2.2 Hz, 1H, ArH-2), 7.78 (dd, J = 8.6, 2.2 Hz, 1H, ArH-6), 6.95 (d, J = 8.6 Hz, 1H, ArH-5), 5.12 (d, J = 9.1 Hz, 1H, NH), 3.97 (s, 3H, OCH3), 3.94 (m, 1H, alpha-CH), 1.68 to 1.52 (m, 3H), 0.86 (d, J = 6.4 Hz, 3H), 0.82 (d, J = 6.4 Hz, 3H) |
+| 13C NMR (101 MHz, CDCl3) | delta 176.8, 159.2, 134.1, 132.0, 128.3, 112.1, 112.0, 56.7, 54.9, 41.8, 24.4, 22.8, 21.6 |
+| HRMS (ESI-) | m/z [M-H]- calcd for C13H17BrNO5S 378.0011; found 378.0008 |
+| [alpha]D (c 1.0, MeOH, 22 C) | -14.6 |
+
+## 3. Step 2: mixed-anhydride amide coupling (B)
+
+### 3.1 Reagents
+
+| Reagent | Amount | mmol | Equiv. | Notes |
+|---|---|---|---|---|
+| Acid A | 4.18 g | 11.0 | 1.00 | dried as above |
+| N-Methylmorpholine (NMM) | 1.33 mL | 12.1 | 1.10 | distilled from CaH2 |
+| Isobutyl chloroformate | 1.57 mL | 12.1 | 1.10 | freshly opened ampoule |
+| Benzylamine | 1.32 mL | 12.1 | 1.10 | distilled |
+| THF | 60 mL | - | - | dry, inhibitor free |
+
+### 3.2 Procedure
+
+1. Under nitrogen, dissolve A in THF (45 mL) in a 100 mL flask, and cool to -15 C using an ice / NaCl / water bath. Monitor with a low-temperature thermometer; a dry-ice / acetone bath is too cold and causes the acid to precipitate.
+2. Add NMM by syringe, followed by isobutyl chloroformate over 3 minutes. A fine white precipitate (NMM hydrochloride) forms immediately. Stir for exactly 8 minutes. Longer activation times gave measurable urethane by-product in run 17.34 (see section 5).
+3. Add benzylamine as a solution in THF (15 mL) over 5 minutes, keeping the temperature below -10 C.
+4. Stir for 30 minutes at -15 C, then remove the bath and allow the mixture to reach room temperature over 2 h. Gas evolution (CO2) is visible during warming.
+5. Filter off the salts through a short pad of Celite and rinse with EtOAc (30 mL).
+6. Concentrate the filtrate, take up in EtOAc (100 mL), and wash sequentially with:
+   - 1 M HCl (2 x 40 mL), which removes NMM and excess benzylamine
+   - saturated NaHCO3 (2 x 40 mL), which removes residual acid A
+   - brine (40 mL)
+7. Dry (Na2SO4), filter, and concentrate to a pale yellow oil that solidifies on standing.
+8. Recrystallise from hot ethanol/water (about 4:1, 25 mL). Cool slowly to room temperature, then to 4 C for 6 h. Filter, wash with cold 1:1 ethanol/water (5 mL), dry in vacuo.
+
+**Result:** 4.31 g of B (72% over two steps based on leucine), white needles, mp 143 to 145 C.
+
+### 3.3 Characterisation of B
+
+| Technique | Data |
+|---|---|
+| TLC | Rf 0.42 (SiO2, EtOAc/hexane 1:1, UV 254 nm) |
+| 1H NMR (400 MHz, CDCl3) | delta 7.94 (d, J = 2.2 Hz, 1H), 7.72 (dd, J = 8.6, 2.2 Hz, 1H), 7.36 to 7.22 (m, 5H, Ph), 6.88 (d, J = 8.6 Hz, 1H), 6.47 (br t, J = 5.7 Hz, 1H, amide NH), 5.38 (d, J = 8.4 Hz, 1H, sulfonamide NH), 4.42 (dd, J = 14.8, 5.9 Hz, 1H, NCH2a), 4.36 (dd, J = 14.8, 5.5 Hz, 1H, NCH2b), 3.93 (s, 3H), 3.79 (m, 1H), 1.64 (m, 1H), 1.52 (m, 2H), 0.84 (d, J = 6.5 Hz, 3H), 0.79 (d, J = 6.5 Hz, 3H) |
+| 13C NMR (101 MHz, CDCl3) | delta 171.1, 158.8, 137.7, 134.3, 131.6, 128.9, 128.6, 127.9, 127.7, 112.2, 111.9, 56.6, 55.3, 43.7, 41.9, 24.3, 22.9, 21.7 |
+| IR (ATR, cm-1) | 3312 (N-H), 1651 (amide I), 1593, 1540 (amide II), 1330 and 1158 (SO2) |
+| HRMS (ESI+) | m/z [M+H]+ calcd for C20H26BrN2O4S 469.0791; found 469.0786 |
+| HPLC purity | 99.1% (C18, 40 to 90% MeCN/water + 0.1% formic acid over 12 min, 254 nm, tR 8.47 min) |
+| Chiral HPLC | 99.4% ee (Chiralpak IC, hexane/iPrOH 85:15, 1.0 mL/min), tR (S) 11.2 min, tR (R) 13.9 min |
+| Elemental analysis | calcd C 51.18, H 5.37, N 5.97; found C 51.02, H 5.41, N 5.93 |
+
+The 1H NMR signals of the isobutyl methyls appear as two doublets because of the diastereotopic environment next to the stereocentre. The 0.05 ppm splitting is lost in DMSO-d6, where the signals coalesce into a broad 6H doublet at delta 0.83.
+
+## 4. Run comparison
+
+| Entry | Scale (mmol) | Activation time | Base | Yield of B | ee | Notes |
+|---|---|---|---|---|---|---|
+| 17.31 | 5.0 | 8 min | NMM | 74% | 99.5% | pilot |
+| 17.32 | 12.0 | 8 min | NMM | 72% | 99.4% | reported above |
+| 17.33 | 12.0 | 8 min | Et3N | 61% | 97.8% | some racemisation; more urethane |
+| 17.34 | 12.0 | 30 min | NMM | 53% | 99.2% | urethane about 14% by LC |
+| 17.35 | 12.0 | 8 min | NMM, at 0 C | 58% | 98.1% | temperature too high |
+| 17.36 | 12.0 | 8 min | NMM, EtOAc solvent | 66% | 99.3% | slower; anhydride less soluble |
+
+The choice of NMM over triethylamine matters: the weaker, more hindered base gave less racemisation through the oxazolone pathway, which a hindered alpha-sulfonamide substrate is less prone to but not immune from. The urethane by-product arises when the amine attacks the carbonate carbonyl of the mixed anhydride rather than the amino-acid carbonyl; its fraction rises when activation is long, when the temperature is high, or when the acyl group is hindered, as here.
+
+## 5. Safety and waste
+
+- **Isobutyl chloroformate** is toxic by inhalation and a lachrymator. Handle in a fume hood; quench residual reagent in glassware with dilute aqueous ammonia, not water alone, since slow hydrolysis releases HCl.
+- **Dioxane** is a suspected carcinogen and can form peroxides. Test before use and use within three months of opening.
+- **Sulfonyl chloride** hydrolyses on moist skin to give a corrosive acid; wear nitrile gloves, double layered when weighing.
+- Halogenated waste (aqueous layers from the sulfonylation contain brominated aromatics) is collected separately in container HW-3.
+
+## 6. Open points
+
+1. The recrystallisation loses about 9% of B to the mother liquor. A second crop from the filtrate (evaporated to a third of its volume) gave 0.31 g with a slightly lower mp (139 to 142 C); it is not included in the yield.
+2. Replacing dioxane in step 1 with acetone/water was tried in 17.37 on 5 mmol scale: yield of A fell to 81%, with a visible amount of a gummy by-product, likely the sulfonate ester of the solvent or the bis-sulfonylated leucine. Not pursued.
+3. A scale-up to 50 mmol (entry 17.38, in progress) will replace the Celite filtration with a water quench and extraction, to avoid handling a large volume of fine salt.
+4. Next series (PK-18) will couple A with a set of seven amines to build a small library; see [the amine selection sheet](https://example.org/pk18/amines.xlsx) and the standard `run_hplc.sh` method.
+
+## 7. References within the notebook
+
+- Entry 17.22 (carbodiimide route, EDC/HOBt): 49% yield, urea by-product co-eluted with B.
+- Entry 17.28: preparation and storage of SM-2; see page 114 for the NMR of the starting sulfonyl chloride.
+- Instrument logs: `NMR-400-B`, `HPLC-04`, `HRMS-Q-Exactive`, dated as per entries.

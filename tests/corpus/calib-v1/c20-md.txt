@@ -1,0 +1,131 @@
+# Incident Checklist: Suspected Credential Leak in a Public Repository
+
+**Use this when:** a secret (API key, token, password, private key or connection string) may have been committed to a repository that is public, or to a private one that has since been made public, or has appeared in a paste site, a log aggregator or a chat channel with a wide audience.
+
+**Do not wait for certainty.** Treat a plausible leak as real until you have shown otherwise. Rotation is cheap; a missed leak is not.
+
+**Roles for this checklist**
+
+| Role | Who | Job |
+|---|---|---|
+| Incident lead | First responder, unless handed over | Owns the checklist, decides, records |
+| Secret owner | Team that owns the credential | Performs the rotation |
+| Scribe | Anyone available | Writes the timeline as it happens |
+| Security liaison | Security on-call | Advises on scope and notifications |
+
+## Phase 1: Triage (target: 15 minutes)
+
+- [ ] Open an incident ticket with the title `LEAK: <secret type> in <repo>` and mark it **Confidential**.
+- [ ] Note the time you first learned of the exposure and the source of the report (scanner alert, external researcher, colleague).
+- [ ] Identify the secret. Record its type and the system it unlocks, **not its value**. Never paste the value into the ticket or chat.
+- [ ] Find the commit that introduced it:
+
+```bash
+git log --all --source -S'AKIA' --pretty='%h %an %ad %s' --date=iso -- .
+```
+
+- [ ] Determine whether the repository is, or ever was, public. Check the visibility history in the hosting audit log.
+- [ ] Determine how long the secret has been exposed: commit time until now.
+- [ ] Set severity using the table below.
+
+| Severity | Criteria |
+|---|---|
+| SEV1 | Production credential with write access, or any credential for customer data, exposed publicly for any length of time |
+| SEV2 | Production read-only credential, or non-production credential with a path to production |
+| SEV3 | Non-production credential with no path to production, or an expired or already revoked secret |
+
+## Phase 2: Contain (target: 30 minutes for SEV1)
+
+The order matters. **Rotate first, clean history later.** Rewriting history does nothing about copies already taken.
+
+- [ ] Ask the secret owner to **revoke** the exposed secret. If revocation would cause an outage, create the replacement first and cut over in the same step.
+- [ ] Issue a replacement credential with the narrowest scope that works.
+- [ ] Store the replacement in the secrets manager. Do not commit it, email it, or put it in a ticket.
+- [ ] Deploy the new secret to every consumer; verify each one is healthy.
+- [ ] Confirm that the old secret no longer authenticates:
+
+```bash
+# Expect HTTP 401 or 403. Anything else means the revocation did not work.
+curl -s -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer ${OLD_TOKEN}" https://api.example.test/v2/whoami
+```
+
+- [ ] Where the secret was a cloud key, also check for resources created with it: new users, new keys, new compute instances or unexpected storage buckets.
+
+## Phase 3: Investigate (target: same day)
+
+Determine whether the secret was used by someone who should not have used it.
+
+- [ ] Pull the audit logs of the system the secret unlocks from the time of the commit to the time of revocation.
+- [ ] Filter for requests from addresses and user agents that do not belong to your own infrastructure.
+- [ ] Look for signs of enumeration: many list or describe calls in a short period, calls to regions you do not use, and access to unusual objects.
+- [ ] For databases, check for new accounts, changed grants, large exports and queries against sensitive tables.
+- [ ] Record each finding with a timestamp, source address, and the log line identifier.
+
+Example of a suspicious sequence worth escalating:
+
+```text
+2026-12-02T03:14:09Z  ListBuckets      src=203.0.113.77   ua=python-requests/2.31
+2026-12-02T03:14:11Z  GetBucketPolicy  src=203.0.113.77   ua=python-requests/2.31
+2026-12-02T03:14:40Z  GetObject x 412  src=203.0.113.77   ua=python-requests/2.31
+```
+
+If any unauthorized use is confirmed, **raise the severity to SEV1** and go to the notification section below.
+
+## Phase 4: Clean up the repository
+
+Only after rotation is confirmed.
+
+- [ ] Remove the secret from the current branch with a normal commit so the code stays working.
+- [ ] Decide whether to rewrite history. Rewriting is worthwhile for a private repository that has not leaked and where the clone count is low. For a public repository, assume the secret has been copied, and rewrite only to reduce future scanner noise.
+- [ ] If rewriting, use a maintained tool, coordinate with all contributors, and have each of them re-clone:
+
+```bash
+git filter-repo --replace-text <(printf '%s==>REDACTED\n' "$LEAKED_VALUE")
+git push --force-with-lease origin main
+```
+
+- [ ] Ask the hosting provider to purge cached views and forks where it is possible. Note that the request does not guarantee removal.
+- [ ] Add the pattern to the repository's secret scanning configuration and verify that push protection is enabled.
+
+## Phase 5: Notify
+
+| Audience | When | Who |
+|---|---|---|
+| Secret owner's manager | Immediately | Incident lead |
+| Security leadership | Within 1 hour for SEV1 | Security liaison |
+| Legal and privacy | Same day if personal data may have been accessed | Security liaison |
+| Affected customers | As required by contract and law, decided by Legal | Customer success, with Legal |
+| Regulators | Within the statutory deadline, decided by Legal | Legal |
+
+Do not send external notices without Legal's approval.
+
+## Phase 6: Close
+
+- [ ] All items above are ticked or marked not applicable, with a reason.
+- [ ] The timeline is complete and names who did what.
+- [ ] Follow-up tasks exist in the tracker with owners and due dates, such as:
+  - move the credential to short-lived tokens;
+  - add a pre-commit hook;
+  - review other repositories by the same author or team;
+  - add the leak to the next awareness training as an anonymized example.
+- [ ] A short review is scheduled within five working days.
+- [ ] The incident is moved to **Resolved** only after the revocation has been verified a second time, at least 24 hours after the first.
+
+## Common mistakes
+
+1. **Deleting the repository first.** The secret remains valid; the evidence is gone.
+2. **Rotating the wrong credential.** Several keys often share a prefix. Match the identifier, not the first few characters.
+3. **Forgetting the copies.** The same secret may sit in CI variables, container images, build logs, old branches and local `.env` files.
+4. **Treating "it was only public for ten minutes" as safe.** Automated scrapers collect new commits within seconds.
+5. **Posting the value in the incident channel** "so everyone can check". Describe it; do not reproduce it.
+
+## Quick reference: scanner commands
+
+```bash
+# Scan the working tree and full history of the current repository
+gitleaks detect --source . --log-opts="--all" --redact
+
+# Scan a single image for embedded secrets
+trufflehog docker --image registry.example.test/team/service:latest --only-verified
+```

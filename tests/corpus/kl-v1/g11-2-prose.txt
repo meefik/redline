@@ -1,0 +1,61 @@
+What I Got Wrong About Tessellate, in Order
+
+We shut Tessellate down on a Tuesday in February, and I want to write down what happened while I can still remember which parts were bad luck and which parts were me. People keep asking for the short version. There isn't one, but I can at least put things in the order they happened, which is not the order I would choose to confess them.
+
+Tessellate was a mobile app for splitting the cost of shared groceries between flatmates by scanning receipts. You photographed the receipt, the app read the line items, and each person tapped the things that were theirs. The milk was everyone's, the oat drink was Dagny's, the single expensive jar of preserved lemons was nobody's, which was in fact the center of the whole product, as I will explain. We launched in the second week of October. We had a hundred and ninety beta users, a waiting list of just over four thousand, and a small ring of cheerful friends who had told me it was going to be huge.
+
+The launch plan was a Thursday. I picked Thursday because Thursday is when people shop for the weekend, and I thought launching into their grocery moment would be elegant. What I failed to consider is that Thursday is also when every app store reviewer in the world seems to be tired. Our submission had gone in on Monday. Apple took until Wednesday evening, which was fine, but they rejected it for a reason I will remember for the rest of my life: our camera permission string said "Tessellate needs your camera to scan receipts" and the reviewer wanted it to say what the camera would do with the images. I rewrote it, resubmitted at nine at night, and we went live on Friday at ten past noon, which meant that the Thursday plan, the Thursday email, the Thursday tweet from a friend with sixty thousand followers, all went out into a vacuum where the download button went to a page that said the app could not be found.
+
+I would like to say I handled that gracefully. I sat in the car park outside my sister's flat and ate half a bag of salted pistachios and refreshed a page.
+
+The receipts were the whole thing, and the receipts were the problem
+
+I knew receipt reading would be hard. I did not know it would be hard in the specific way that it was. We had licensed a text recognition model and wrapped it with a layer of rules written by Oskar, who was my one full-time engineer and who had spent six weeks collecting receipts from forty-one different shops across three cities. He kept them in a shoebox that he called the Library. I should say that Oskar was better at this than anyone I have ever hired, and also that the Library contained, by his own count, only two receipts from discount supermarkets, which are where our actual users did most of their shopping.
+
+Discount supermarket receipts print in a condensed font on thermal paper that fades within a month. They abbreviate everything. A product that is called Organic Free Range Eggs on the shelf becomes ORG FR RNG EGG 12 on the till roll, and the number twelve could be the count or a price code or the item index in a promotion. Our parser read it as a quantity of twelve. For three days after launch, Tessellate was telling people that they had bought twelve cartons of eggs. We found out because a woman in Leeds, whose name I will not use, emailed to say that her flat had been charged for what she called "an omelette operation of a scale I did not authorize."
+
+The fix took a morning. The reason it took only a morning is that Oskar had instinctively built a correction layer where a human could mark a line wrong and the app would remember. That tiny feature, which I had wanted to cut in August to save a week, saved the launch. The rule that I take from it is not a rule about features. It is that the thing you wanted to cut is the thing that you do not understand well enough to know whether it matters.
+
+The thing nobody told me about splitting money
+
+Here is the product insight that I stumbled on and then ignored. In the first week, when we watched how people actually used the app, nobody argued about prices. They argued about the preserved lemons. Not the lemons specifically, but the category of purchase that one person makes for themselves, impulsively, at a cost slightly higher than they feel comfortable announcing, and that gets placed in the shared basket by accident or by optimism. The app's whole job, I realised in about the fifth day, was not arithmetic. It was the management of mild social embarrassment. Every feature that made a person tap the word Mine was a feature that was working, and every feature that revealed what somebody else had tapped was a feature that made people feel watched.
+
+I did not take this seriously enough. I shipped, in week three, a thing called the Flat Ledger, which showed a running summary of who owed whom with a bar graph. The graph was beautiful. Dagny, our designer, had spent a week on the colours. It also caused, according to the interviews I did afterwards, at least two flatmates to stop using the app, because one of them noticed that over a month she had paid thirty-eight pounds more than the other, and the other noticed that she had noticed. Nobody had cheated. The numbers were simply true. The app had taken a quiet imbalance that the household had been absorbing gracefully and turned it into a chart.
+
+I felt sick when I read the transcript. I thought, we have built a machine for revealing things that were kinder left blurry.
+
+What the numbers said, and what I wanted them to say
+
+By the end of the first month we had 3,860 installs, of which 1,102 had scanned at least one receipt, of which 311 had scanned a second receipt within a week, of which 74 were still scanning at day thirty. Seventy-four. I want to be clear that I knew exactly what those numbers meant on the day I pulled them. The funnel was a shape that I have seen in other people's decks and politely nodded at. What I did instead of believing it was to start talking about a cohort. I said, in a Monday meeting, that the thirty-day retention number was low because the early users were not real flatmates, they were curious friends and friends of friends, and that the true numbers would appear when the app reached households who actually needed it.
+
+This was a lie that I told myself in the voice of a hypothesis. Some of the early users were curious friends. Most were not. Many were households, I could see their addresses on the invite codes, and they had stopped.
+
+The conversation that should have ended it was with a man named Callum who ran a six-person house in Glasgow and had been our most enthusiastic user. In the second week he scanned fifteen receipts. In the fourth he scanned none. I phoned him. He was kind. He said, "It's not that it didn't work. It's that we've sorted out a system. We put a jar on the fridge and everyone puts coins in it on Sunday." A jar. A literal jar on a fridge with coins in it was beating eighteen months of my work, and the reason was not technical. A jar has no opinion about whose preserved lemons they were.
+
+I ended the call, thanked him, and went to eat lunch alone. I did not tell the team until nine days later.
+
+Money, and the decision I will be asked about at dinner parties
+
+We had raised four hundred and twenty thousand pounds in the pre-seed round, and by the time of the launch about two hundred and ninety thousand of it remained. We paid four people. Our monthly burn was a little over thirty-one thousand, and I had a rough, optimistic plan under which we would reach a second round at month eight with something called "traction." I had said the word out loud so often that it had stopped meaning anything.
+
+In the second month, an investor, a man I admire and will not name, offered to lead a bridge round of a hundred and fifty thousand on a note with a cap that I considered, and still consider, perfectly fair. I said no. I said no because I thought taking money on the strength of numbers I did not believe would be dishonest. I would like this to be a story where I show integrity. In truth, I was also afraid. If I took the money, I would have to keep going, and if I kept going I would have to confront the jar on the fridge. Refusing the money was a way of refusing the question. I called it principle, and it was principle, but it was not only that.
+
+So we did the sensible thing, by which I mean we cut costs. I let go of one contractor. We moved out of the shared office, which had cost eighteen hundred pounds a month, into the spare room in Oskar's flat, where his cat treated our standup as an intrusion and sometimes as a visitor. I did a round of calls with users, and another, and a third. The pattern did not change. The people who loved the app loved it for a few weeks and then drifted. The people who never loved it never explained why.
+
+The part about what I would do differently
+
+People expect this section to be a list of mistakes and I have resisted writing it as one, because most of what I got wrong was not an error in execution. The app launched, it worked, it read most receipts, it did not lose anyone's money. The thing I got wrong was an assumption underneath the product, which is that people want to know exactly who owes what. They do not. They want to feel that the arrangement is fair, and they want not to have to talk about it, and a precise ledger is the enemy of both desires.
+
+I should have spent the money on six weeks of living in other people's flats. I should have asked Callum, in the first interview, what he did when someone bought something expensive for themselves. I should have noticed that the beta users who were most excited were living alone with one other person, a couple, and that couples do not need a ledger, they need a gentle reminder. I should have listened to Dagny, who said in September, almost offhand, "I think the problem is that nobody wants this to be exact."
+
+What I would do differently, in the narrow tactical sense, is smaller. I would not launch on a Thursday. I would put at least thirty discount receipts in the shoebox. I would have kept the bar graph in a drawer. And I would have asked the investor to give me eight weeks to try something with the jar, an app version of the jar, a thing that let a household agree on a fixed weekly amount and then quietly adjust it without anyone having to look at a number, which Oskar actually prototyped in the last week as a joke.
+
+That prototype, which we called Jar, was the one thing in the whole project that I would be proud to show. It had four screens. It had no receipt scanning. Eleven of the original households tried it in the final fortnight and nine kept using it after we told them we were closing. It was too late to build a company on it, and I knew it was too late, because we had thirty-four thousand pounds left and no appetite to ask anyone for more.
+
+The last week
+
+We shut the app down on the eleventh of February. I wrote an email to the 3,860 and the 4,000 on the waiting list that I rewrote eight times, and in the end it was four sentences long. I gave Oskar the shoebox. Dagny took the colour palette, which she said she would reuse, and I said she should, because the green was very good.
+
+A few of the users wrote back. One man from Bristol said, "I'm sorry to see this go, we only used it twice, but both times it was nice." I keep that one. It is a sentence of exactly the right size, I think, to describe the thing we made: used twice, nice both times. Not nothing, and not enough.
+
+I got a job in the autumn, working on something with no connection to money or flats. Oskar is building a tool for sorting recipes by what is in the fridge. Callum, I heard, moved out of the Glasgow house in the spring, and the jar, apparently, stayed behind on the fridge with eleven pounds and some foreign coins, for whoever came next.

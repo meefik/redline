@@ -1,0 +1,334 @@
+// work_steal_pool.hpp
+//
+// A small work-stealing thread pool with per-worker Chase-Lev style deques,
+// written for the "weir" image pipeline.  Tasks are move-only callables; the
+// pool hands back std::future-like handles through a lightweight promise.
+//
+// Design notes
+// ------------
+//  * Each worker owns a bounded circular deque.  The owner pushes and pops at
+//    the bottom (LIFO, cache friendly); thieves take from the top (FIFO, old
+//    work, likely large).
+//  * When a deque overflows, the owner spills half of it to a shared
+//    mutex-protected injector queue.  This keeps the hot path allocation free.
+//  * Idle workers spin briefly, then park on a condition variable.  A
+//    sleeping-worker counter avoids notifying when nobody is asleep.
+//
+// This header intentionally depends only on the standard library.
+
+#pragma once
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace weir {
+
+// A move-only, type-erased nullary callable.  std::function requires copyable
+// targets, which rules out lambdas that capture a unique_ptr or a promise.
+class Task {
+public:
+    Task() noexcept = default;
+
+    template <typename F,
+              typename = std::enable_if_t<!std::is_same_v<std::decay_t<F>, Task>>>
+    Task(F&& f) : impl_(std::make_unique<Model<std::decay_t<F>>>(std::forward<F>(f))) {}
+
+    Task(Task&&) noexcept = default;
+    Task& operator=(Task&&) noexcept = default;
+    Task(const Task&) = delete;
+    Task& operator=(const Task&) = delete;
+
+    explicit operator bool() const noexcept { return impl_ != nullptr; }
+    void operator()() { impl_->call(); }
+
+private:
+    struct Concept {
+        virtual ~Concept() = default;
+        virtual void call() = 0;
+    };
+    template <typename F>
+    struct Model final : Concept {
+        explicit Model(F&& f) : fn(std::move(f)) {}
+        explicit Model(const F& f) : fn(f) {}
+        void call() override { fn(); }
+        F fn;
+    };
+    std::unique_ptr<Concept> impl_;
+};
+
+// Bounded Chase-Lev deque.  Capacity must be a power of two.  Slots hold
+// raw Task pointers so that publication is a single atomic store.
+class StealDeque {
+public:
+    explicit StealDeque(std::size_t capacity_pow2)
+        : mask_(capacity_pow2 - 1), slots_(capacity_pow2) {
+        assert((capacity_pow2 & mask_) == 0 && "capacity must be a power of two");
+        for (auto& s : slots_) s.store(nullptr, std::memory_order_relaxed);
+    }
+
+    ~StealDeque() {
+        for (auto& s : slots_) delete s.load(std::memory_order_relaxed);
+    }
+
+    // Owner only.  Returns false if the deque is full and the caller should spill.
+    bool push(Task&& t) {
+        const std::int64_t b = bottom_.load(std::memory_order_relaxed);
+        const std::int64_t top = top_.load(std::memory_order_acquire);
+        if (b - top >= static_cast<std::int64_t>(mask_)) return false;
+        slots_[b & mask_].store(new Task(std::move(t)), std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        bottom_.store(b + 1, std::memory_order_relaxed);
+        return true;
+    }
+
+    // Owner only.
+    std::optional<Task> pop() {
+        std::int64_t b = bottom_.load(std::memory_order_relaxed) - 1;
+        bottom_.store(b, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        std::int64_t t = top_.load(std::memory_order_relaxed);
+
+        if (t > b) {                       // empty
+            bottom_.store(b + 1, std::memory_order_relaxed);
+            return std::nullopt;
+        }
+        Task* p = slots_[b & mask_].load(std::memory_order_relaxed);
+        if (t == b) {                      // last element: race with thieves
+            if (!top_.compare_exchange_strong(t, t + 1, std::memory_order_seq_cst,
+                                              std::memory_order_relaxed)) {
+                bottom_.store(b + 1, std::memory_order_relaxed);
+                return std::nullopt;       // a thief won
+            }
+            bottom_.store(b + 1, std::memory_order_relaxed);
+        }
+        std::optional<Task> out(std::move(*p));
+        delete p;
+        slots_[b & mask_].store(nullptr, std::memory_order_relaxed);
+        return out;
+    }
+
+    // Any thread.
+    std::optional<Task> steal() {
+        std::int64_t t = top_.load(std::memory_order_acquire);
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        const std::int64_t b = bottom_.load(std::memory_order_acquire);
+        if (t >= b) return std::nullopt;
+
+        Task* p = slots_[t & mask_].load(std::memory_order_relaxed);
+        if (!top_.compare_exchange_strong(t, t + 1, std::memory_order_seq_cst,
+                                          std::memory_order_relaxed))
+            return std::nullopt;           // lost to the owner or another thief
+        std::optional<Task> out(std::move(*p));
+        delete p;
+        return out;
+    }
+
+    std::size_t approx_size() const {
+        auto b = bottom_.load(std::memory_order_relaxed);
+        auto t = top_.load(std::memory_order_relaxed);
+        return b > t ? static_cast<std::size_t>(b - t) : 0;
+    }
+
+private:
+    const std::size_t mask_;
+    std::vector<std::atomic<Task*>> slots_;
+    alignas(64) std::atomic<std::int64_t> top_{0};
+    alignas(64) std::atomic<std::int64_t> bottom_{0};
+};
+
+struct PoolStats {
+    std::uint64_t executed = 0;
+    std::uint64_t stolen = 0;
+    std::uint64_t spilled = 0;
+    std::uint64_t parked = 0;
+};
+
+class Pool {
+public:
+    explicit Pool(unsigned threads = std::thread::hardware_concurrency(),
+                  std::size_t deque_capacity = 1024)
+        : n_(threads ? threads : 1), stop_(false), sleeping_(0) {
+        for (unsigned i = 0; i < n_; ++i)
+            deques_.push_back(std::make_unique<StealDeque>(deque_capacity));
+        stats_.resize(n_);
+        for (unsigned i = 0; i < n_; ++i)
+            workers_.emplace_back([this, i] { run_worker(i); });
+    }
+
+    Pool(const Pool&) = delete;
+    Pool& operator=(const Pool&) = delete;
+
+    ~Pool() {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            stop_.store(true, std::memory_order_release);
+        }
+        cv_.notify_all();
+        for (auto& w : workers_) w.join();
+    }
+
+    // Submit work.  From a worker thread the task goes onto its own deque;
+    // from anywhere else it goes into the shared injector.
+    template <typename F>
+    void submit(F&& f) {
+        Task t(std::forward<F>(f));
+        if (tls_pool_ == this) {
+            if (!deques_[tls_index_]->push(std::move(t))) {
+                spill(tls_index_, std::move(t));
+            }
+        } else {
+            std::lock_guard<std::mutex> lk(m_);
+            injector_.push_back(std::move(t));
+        }
+        if (sleeping_.load(std::memory_order_acquire) > 0) cv_.notify_one();
+    }
+
+    // Run f(i) for i in [0, n) split into chunks, and wait for all of them.
+    // The caller helps, so calling this from inside a task cannot deadlock.
+    template <typename F>
+    void parallel_for(std::size_t n, std::size_t grain, F&& f) {
+        if (n == 0) return;
+        if (grain == 0) grain = 1;
+        const std::size_t chunks = (n + grain - 1) / grain;
+        std::atomic<std::size_t> remaining{chunks};
+        std::exception_ptr first_error;
+        std::mutex err_m;
+
+        for (std::size_t c = 0; c < chunks; ++c) {
+            const std::size_t lo = c * grain;
+            const std::size_t hi = lo + grain < n ? lo + grain : n;
+            submit([&, lo, hi] {
+                try {
+                    for (std::size_t i = lo; i < hi; ++i) f(i);
+                } catch (...) {
+                    std::lock_guard<std::mutex> lk(err_m);
+                    if (!first_error) first_error = std::current_exception();
+                }
+                remaining.fetch_sub(1, std::memory_order_acq_rel);
+            });
+        }
+        while (remaining.load(std::memory_order_acquire) != 0) {
+            if (!help_once()) std::this_thread::yield();
+        }
+        if (first_error) std::rethrow_exception(first_error);
+    }
+
+    PoolStats total_stats() const {
+        PoolStats sum;
+        for (const auto& s : stats_) {
+            sum.executed += s.executed;
+            sum.stolen += s.stolen;
+            sum.spilled += s.spilled;
+            sum.parked += s.parked;
+        }
+        return sum;
+    }
+
+    unsigned size() const { return n_; }
+
+private:
+    void spill(unsigned self, Task&& overflow) {
+        // Move half the deque to the injector so other workers see it.
+        std::lock_guard<std::mutex> lk(m_);
+        injector_.push_back(std::move(overflow));
+        std::size_t moves = deques_[self]->approx_size() / 2;
+        for (std::size_t k = 0; k < moves; ++k) {
+            auto t = deques_[self]->steal();   // oldest work first
+            if (!t) break;
+            injector_.push_back(std::move(*t));
+            ++stats_[self].spilled;
+        }
+    }
+
+    std::optional<Task> take_injected() {
+        std::lock_guard<std::mutex> lk(m_);
+        if (injector_.empty()) return std::nullopt;
+        std::optional<Task> t(std::move(injector_.front()));
+        injector_.pop_front();
+        return t;
+    }
+
+    std::optional<Task> find_work(unsigned self, std::minstd_rand& rng) {
+        if (auto t = deques_[self]->pop()) return t;
+        if (auto t = take_injected()) return t;
+        // Try a few random victims before giving up.
+        for (unsigned attempt = 0; attempt < n_ * 2; ++attempt) {
+            unsigned victim = static_cast<unsigned>(rng() % n_);
+            if (victim == self) continue;
+            if (auto t = deques_[victim]->steal()) {
+                ++stats_[self].stolen;
+                return t;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // Used by callers outside the worker loop (parallel_for) to make progress.
+    bool help_once() {
+        thread_local std::minstd_rand rng(std::random_device{}());
+        unsigned self = tls_pool_ == this ? tls_index_ : 0;
+        if (auto t = tls_pool_ == this ? find_work(self, rng) : take_injected()) {
+            (*t)();
+            return true;
+        }
+        return false;
+    }
+
+    void run_worker(unsigned index) {
+        tls_pool_ = this;
+        tls_index_ = index;
+        std::minstd_rand rng(0x9e3779b9u + index);
+
+        int idle_spins = 0;
+        while (!stop_.load(std::memory_order_acquire)) {
+            if (auto t = find_work(index, rng)) {
+                (*t)();
+                ++stats_[index].executed;
+                idle_spins = 0;
+                continue;
+            }
+            if (++idle_spins < 64) {
+                std::this_thread::yield();
+                continue;
+            }
+            std::unique_lock<std::mutex> lk(m_);
+            sleeping_.fetch_add(1, std::memory_order_release);
+            ++stats_[index].parked;
+            cv_.wait_for(lk, std::chrono::milliseconds(5), [this] {
+                return stop_.load(std::memory_order_acquire) || !injector_.empty();
+            });
+            sleeping_.fetch_sub(1, std::memory_order_release);
+            idle_spins = 0;
+        }
+    }
+
+    inline static thread_local Pool* tls_pool_ = nullptr;
+    inline static thread_local unsigned tls_index_ = 0;
+
+    const unsigned n_;
+    std::atomic<bool> stop_;
+    std::atomic<int> sleeping_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<Task> injector_;
+    std::vector<std::unique_ptr<StealDeque>> deques_;
+    std::vector<PoolStats> stats_;
+    std::vector<std::thread> workers_;
+};
+
+}  // namespace weir

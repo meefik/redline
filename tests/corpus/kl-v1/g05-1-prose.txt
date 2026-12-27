@@ -1,0 +1,61 @@
+Ostrander Pump & Valve Co.
+Management's Discussion and Analysis of Results of Operations and Financial Condition
+Fiscal year ended 30 September 2025
+
+Overview of the year
+
+Ostrander made, and sold, more things in fiscal 2025 than in any year since the company was listed in 1994, and it earned a better margin on them. Net sales were $412.6 million, up $25.7 million, or 6.6%, from $386.9 million in fiscal 2024. Gross profit rose to $128.7 million from $115.3 million, lifting gross margin from 29.8% to 31.2%. Operating income was $41.9 million against $33.4 million, a margin of 10.2% compared with 8.6%. Diluted earnings per share were $2.37, against $1.81 a year earlier, on 12.84 million weighted average diluted shares compared with 13.21 million, the difference being the 640,000 shares we bought back between November and August at an average price of $41.18.
+
+We would like readers to resist the temptation to attribute the margin gain to a single cause. Our own attempt to decompose the 140-basis-point improvement in gross margin produced four pieces that do not sum neatly, because they interact. Price realisation, net of discounts, contributed roughly 90 basis points. Lower freight on inbound castings contributed 35. The closure of the Tulsa machining cell, which had been absorbing about $2.3 million of fixed overhead a year while running at 41% utilisation, added 40. Against those, a less favourable mix hurt by 25 basis points, because the fastest-growing product, the low-margin submersible sump unit, grew twice as fast as the company.
+
+Segment results
+
+The Municipal Flow segment, which sells pumps, check valves and metering skids to water utilities, had net sales of $187.4 million, up 9.5% from $171.2 million. Orders were stronger than sales: the segment's book-to-bill ratio was 1.14, and backlog at year end stood at $96.8 million, compared with $71.5 million at 30 September 2024. About $22 million of the backlog relates to a single contract with the Pellham Regional Water Authority for 38 booster stations, which we expect to ship in three tranches between April 2026 and January 2027. Segment operating margin was 13.1%, up from 11.9%.
+
+Industrial, which serves chemical processing, mining and food plants, reported net sales of $148.9 million, up 3.7% from $143.6 million. The headline conceals a sharp split. Sales of sealless magnetic-drive pumps rose 14.8% to $52.6 million, while sales of the older packed-gland process pump line fell 3.4% to $96.3 million. We stopped quoting new packed-gland work in the second quarter in Europe, where customers have been moving away from it for emissions reasons, and we expect that line to continue shrinking by a few percentage points a year. Segment operating margin was 8.7%, compared with 8.2%.
+
+Aftermarket, comprising spare parts, rebuild kits and field service, had net sales of $76.3 million, up 5.8% from $72.1 million. The segment carries our highest gross margin, 44.6%, and is the most stable. Service labour hours billed were 211,400, up from 204,900, while average billed rate rose 3.1% to $118.40 per hour. Roughly 23 cents of every aftermarket dollar was earned from equipment we sold more than fifteen years ago, a number we track because it tells us how long our installed base keeps paying.
+
+Geographic notes
+
+North America accounted for 68.2% of net sales, or $281.4 million, up from $259.6 million. Europe, the Middle East and Africa contributed $86.7 million, up just 1.9%, but down 3.3% when measured at constant exchange rates. The weaker euro, which averaged $1.07 over the year against $1.09 previously, reduced reported European sales by about $1.7 million. Asia-Pacific was $44.5 million, compared with $41.3 million, with the largest increase coming from Indonesian nickel-processing customers, who bought 19 of our high-chrome slurry pumps, up from 6.
+
+Cost of sales and operating expenses
+
+Cost of sales was $283.9 million, which is 68.8% of net sales. Within it, raw materials, chiefly ductile iron, duplex stainless castings and copper windings, were $131.2 million. Ductile iron averaged $1,246 a tonne delivered to our Dayton foundry, down from $1,311, and we consumed 41,800 tonnes. Duplex stainless was the opposite: our blended cost per kilogram rose 8.4% to $7.92, because we lost a Korean supplier in January and bought 1,900 tonnes on the spot market at prices that peaked in March. We settled a new twelve-month agreement in June with a mill in Taiwan at $7.35 for the first six months, which should help fiscal 2026 but not noticeably before the third quarter.
+
+Direct labour was $62.4 million, compared with $61.7 million, even though unit volume rose about 4.9%. Headcount at year end was 1,683, a reduction of 27 from the prior year, and we paid $3.9 million in overtime against $5.6 million. We think the difference is mostly explained by the second shift added at Dayton in October 2024, which meant that a rush order no longer meant weekend premium rates.
+
+Selling, general and administrative expenses were $74.1 million, 18.0% of net sales, against $69.6 million and 18.0% a year earlier. Within that figure, we recognised $2.8 million of stock-based compensation, $1.1 million of costs related to an enterprise resource planning migration that went live in the Ohio plants on 3 February and has been, in the words of our controller, "less dramatic than feared and more expensive than budgeted," and $0.9 million for a settlement of a product liability claim concerning a fractured impeller shaft in a Kentucky quarry. Research and development was $12.7 million, or 3.1% of net sales, up from $11.9 million, and included $4.2 million on the next-generation variable-frequency drive controller.
+
+Restructuring and other items
+
+We recorded restructuring charges of $4.6 million, of which $3.1 million was severance for 58 employees at Tulsa and $1.5 million was the write-down of equipment that could not be relocated. A further $0.7 million is expected in the first quarter of fiscal 2026. The gain on sale of the former Tulsa building was $2.2 million, which we recorded in other income. The buyer is a cold-storage developer, and the sale closed on 14 August. Without these two items, adjusted operating income would have been $44.3 million, or 10.7% of net sales. We provide this figure only because several analysts asked for it; the unadjusted number is the one on which management is compensated.
+
+Interest expense was $6.8 million, down from $7.9 million, following the repayment in March of the $20.0 million remaining on the term loan B. The effective tax rate was 23.4%, compared with 25.9% in fiscal 2024. The change reflects a $1.3 million benefit from the resolution of an audit of our Mexican subsidiary and a larger deduction for foreign-derived income. We expect the rate to be between 24% and 26% in fiscal 2026. Net income was $30.4 million, against $23.9 million.
+
+Liquidity and capital resources
+
+Net cash provided by operating activities was $48.7 million, compared with $37.2 million. Inventories rose by $6.4 million to $97.3 million, which was well below the rate of sales growth; days inventory outstanding was 125, against 131. Receivables increased $9.1 million to $71.8 million, and days sales outstanding was 63.5, an increase of 2.1 days that we attribute almost wholly to the Pellham advance-billing arrangement, under which utilities pay 30% at shipment and the balance within 75 days. Accounts payable rose $4.0 million to $38.6 million. Taken together, the cash conversion cycle, computed on year-end balances, was 109 days, a shortening of 2 days.
+
+Capital expenditures were $19.6 million, or 4.8% of net sales, compared with $16.2 million. The largest single item was a $5.4 million vertical turning centre for the Dayton machine shop, which replaced two machines commissioned in 1998 and 2003. We expect fiscal 2026 capital expenditures of between $21 million and $24 million, including about $6 million to complete the foundry's sand reclamation system.
+
+We ended the year with cash and equivalents of $34.9 million and total debt of $88.3 million, consisting of $60.0 million of senior notes at 5.12% maturing in 2030 and $28.3 million drawn on the revolving credit facility. Net debt was therefore $53.4 million, or 1.1 times adjusted EBITDA of $58.6 million; a year ago the multiple was 1.5 times. The revolver has $120.0 million of commitments, of which $91.7 million was undrawn, and it matures in June 2028. Our covenants require a leverage ratio below 3.5 times and an interest coverage ratio of at least 3.0 times; at year end the ratios were 1.2 and 8.6.
+
+We returned $17.8 million to shareholders through dividends of $0.52 a share, a 8.3% increase, totalling $6.7 million, and repurchases of $26.4 million, of which $11.1 million was funded from the revolver. The board authorised a further $30 million of repurchases in September, with no expiry date.
+
+Pension and other obligations
+
+Our remaining defined benefit plan, closed to new entrants in 2009, was 91.6% funded at year end, with obligations of $64.2 million and assets of $58.8 million. We used a discount rate of 5.45%, up from 5.20%, which reduced the obligation by $2.3 million and more than offset a shortfall in asset returns: the plan earned 6.1% against an expected 6.8%. We contributed $2.9 million and anticipate a similar amount next year. Operating lease liabilities were $17.5 million, almost all of them for warehouses in Memphis and Rotterdam.
+
+Critical accounting estimates
+
+Three estimates matter most to the reported figures. The first is revenue recognised over time on the Pellham-type engineered contracts, where we measure progress by costs incurred against total estimated costs. If our estimate of total costs on the open contracts changed by 1%, revenue recognised in the year would have moved by about $0.6 million. The second is the warranty accrual, $8.3 million at year end, equivalent to 2.0% of annual sales, which we set using a trailing five-year claim rate of 1.94% adjusted for a known issue with a batch of mechanical seals supplied by a vendor in Ohio. The third is goodwill: $41.2 million, all but $6.0 million attributable to the Industrial segment. Our annual test, performed on 1 July, showed fair value exceeding carrying value by 31%. We note that the same test in fiscal 2023 showed a cushion of 44%, so the trend is not in the direction we would like.
+
+Outlook
+
+For fiscal 2026 we expect net sales between $428 million and $442 million, a gross margin of 31.0% to 32.0%, and diluted earnings per share between $2.55 and $2.80. Those ranges assume duplex stainless averages no more than $7.60 per kilogram and that the Pellham shipments occur on schedule. If the second tranche slips one quarter, we estimate sales would be $9 million lower and earnings per share about 9 cents lower. We have not assumed any contribution from a tariff on imported castings, which the government has proposed at 12% and which would, if enacted as drafted, increase our annual material cost by about $3.4 million before mitigation.
+
+Quarterly pattern
+
+Sales by quarter were $96.4 million, $101.8 million, $104.2 million and $110.2 million, with operating income of $8.1 million, $9.7 million, $11.0 million and $13.1 million. The ratio of fourth-quarter to first-quarter sales, 1.14, compares with 1.09 in the previous year, and reflects the Dayton second shift reaching full output in June rather than in the spring, as originally planned. Fourth-quarter operating margin of 11.9% is the highest in the company's reported history and should not be annualised: it included $1.2 million of nonrecurring supplier credits, as the Taiwan agreement allowed us to recover part of the premium on the spot purchases.

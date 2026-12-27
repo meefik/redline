@@ -1,0 +1,273 @@
+# Fennel Design System: Component and Token Guide
+
+Fennel is the shared interface kit for the Lanternfish product family: the web dashboard, the iOS and Android apps, and the embedded kiosk build. This guide is the reference for designers and engineers. It is opinionated on purpose. When something here conflicts with a mock-up, the guide wins, and if the guide is wrong, change the guide first.
+
+Version 4.2 · Tokens package `@lanternfish/fennel-tokens@4.2.1` · Owner: the Platform Design crew (`#fennel` on the team chat)
+
+## How to read this document
+
+* **Tokens** are named values. Never type a hex code or a pixel measurement into product code.
+* **Components** are built from tokens and describe states, spacing and behaviour.
+* **Rules** marked **MUST** are checked in CI where possible. Rules marked **SHOULD** are reviewed by a human.
+* Anything in a grey callout is a decision record, listing why we chose what we chose.
+
+## 1. Tokens
+
+### 1.1 Colour
+
+Colour tokens come in two layers. *Palette* tokens are raw (`fennel-green-500`). *Role* tokens (`surface-raised`, `text-muted`) point at palette tokens and are the only layer components may reference.
+
+| Role token          | Light value        | Dark value         | Used for                              |
+|---------------------|--------------------|--------------------|---------------------------------------|
+| `surface-base`      | `fennel-sand-50`   | `fennel-ink-900`   | App background                        |
+| `surface-raised`    | `#FFFFFF`          | `fennel-ink-800`   | Cards, sheets, popovers               |
+| `surface-sunken`    | `fennel-sand-100`  | `fennel-ink-950`   | Input wells, code blocks              |
+| `text-default`      | `fennel-ink-900`   | `fennel-sand-50`   | Body copy                             |
+| `text-muted`        | `fennel-ink-600`   | `fennel-sand-400`  | Captions, helper text                 |
+| `accent-primary`    | `fennel-green-600` | `fennel-green-400` | Primary actions, links                |
+| `accent-danger`     | `fennel-red-600`   | `fennel-red-400`   | Destructive actions, errors           |
+| `accent-caution`    | `fennel-amber-700` | `fennel-amber-300` | Warnings                              |
+| `border-default`    | `fennel-sand-300`  | `fennel-ink-600`   | Dividers, input borders               |
+| `focus-ring`        | `fennel-blue-600`  | `fennel-blue-300`  | Keyboard focus outline                |
+
+> **Decision record 12.** We moved the amber text from 600 to 700 in 4.0 because 600 on `surface-base` measured 3.9:1, under the 4.5:1 threshold, and nobody could read the warning on bright office monitors. The new value is a duller, browner amber. Designers disliked it for about a fortnight.
+
+**Contrast rules**
+
+1. Body text **MUST** reach 4.5:1 against its surface. Large text (24px, or 19px bold, and above) needs 3:1.
+2. Non-text indicators that carry meaning, such as an input border or a chart line, **MUST** reach 3:1 against adjacent colours.
+3. Colour **MUST NOT** be the only carrier of state. An error needs an icon or a word as well as red.
+4. Never place `text-muted` on `surface-sunken` in dark mode. The pair measures 4.1:1. Use `text-default`.
+
+### 1.2 Spacing
+
+The scale is a four-point grid with two exceptions for optical alignment.
+
+| Token       | Value | Typical use                                |
+|-------------|-------|--------------------------------------------|
+| `space-1`   | 4px   | Icon-to-label gap                          |
+| `space-2`   | 8px   | Inside compact controls                    |
+| `space-3`   | 12px  | Between related fields                     |
+| `space-4`   | 16px  | Card padding, default gutter               |
+| `space-6`   | 24px  | Between groups                             |
+| `space-8`   | 32px  | Section breaks                             |
+| `space-12`  | 48px  | Page-level rhythm                          |
+| `space-hair`| 2px   | Optical nudge; **only** for icon alignment |
+
+There is no `space-5`, `space-7` or `space-10`. People keep filing requests for them. The answer is that if you need a value between two steps, the layout is wrong, not the scale.
+
+### 1.3 Type
+
+Fennel uses one family, *Fennel Sans*, with a system fallback stack (`system-ui, "Segoe UI", Roboto, sans-serif`). Monospace content uses `Fennel Mono`.
+
+| Style        | Size / line | Weight | Tracking | Use                                  |
+|--------------|-------------|--------|----------|--------------------------------------|
+| `display`    | 40 / 48     | 700    | -0.5px   | Marketing and empty-state headlines  |
+| `title-1`    | 28 / 36     | 650    | -0.25px  | Page titles                          |
+| `title-2`    | 22 / 28     | 650    | 0        | Section titles                       |
+| `body`       | 16 / 24     | 400    | 0        | Default text                         |
+| `body-strong`| 16 / 24     | 600    | 0        | Emphasis in running text             |
+| `caption`    | 13 / 18     | 400    | 0.1px    | Helper text, timestamps              |
+| `code`       | 14 / 20     | 450    | 0        | Inline and block code                |
+
+On mobile, text honours the operating system's size setting up to 200%. Layouts **MUST** survive that. Test with the largest size before you call a screen finished.
+
+### 1.4 Radius, elevation and motion
+
+* Radius: `radius-sm` 4px, `radius-md` 8px, `radius-lg` 16px, `radius-pill` 999px.
+* Elevation: three levels only. `elev-1` is a 1px border and no shadow in dark mode; `elev-2` is a soft shadow for popovers; `elev-3` is reserved for modal sheets.
+* Motion durations: `motion-quick` 120ms, `motion-base` 200ms, `motion-slow` 320ms. Easing is `cubic-bezier(0.2, 0, 0, 1)` for entering and `cubic-bezier(0.4, 0, 1, 1)` for leaving.
+
+When the operating system reports *reduce motion*, every transform animation **MUST** be replaced by a cross-fade of at most `motion-quick`. Parallax and auto-playing loops **MUST** stop entirely.
+
+## 2. Components
+
+Each entry lists anatomy, states, spacing and the accessibility contract. Tokens are named in backticks.
+
+### 2.1 Button
+
+**Anatomy:** container, optional leading icon, label, optional trailing spinner.
+
+| Variant      | Background          | Label colour      | When to use                                  |
+|--------------|---------------------|-------------------|----------------------------------------------|
+| `primary`    | `accent-primary`    | `#FFFFFF`         | The single main action on a screen           |
+| `secondary`  | transparent         | `accent-primary`  | Alternative actions; has a 1px border        |
+| `quiet`      | transparent         | `text-default`    | Low-emphasis actions in toolbars             |
+| `danger`     | `accent-danger`     | `#FFFFFF`         | Irreversible actions, after confirmation     |
+
+**Sizing**
+
+* Height 44px on touch platforms and 36px on desktop pointer contexts. Hit targets on touch **MUST** be at least 44 by 44 points even if the visible container is smaller; extend with padding, not margin.
+* Horizontal padding `space-4`. Icon-to-label gap `space-1`.
+* Minimum width 72px. Labels longer than 28 characters **SHOULD** be rewritten, not truncated.
+
+**States**
+
+1. *Default*: as above.
+2. *Hover* (pointer only): background shifts one step darker in the palette.
+3. *Pressed*: scale 0.98 over `motion-quick`, background two steps darker.
+4. *Focus-visible*: 2px `focus-ring` outline with a 2px offset. The outline **MUST NOT** be clipped by a parent with `overflow: hidden`.
+5. *Disabled*: 40% opacity, no hover, and `aria-disabled="true"` on web rather than the `disabled` attribute when the button explains itself through a tooltip.
+6. *Loading*: the label stays in the layout, invisible, so the width does not jump; a spinner is centred; `aria-busy="true"` is set. Pressing is ignored while busy.
+
+**One primary per view.** If two actions compete, one of them is not primary. We have seen screens with three, and none of them was clearer for it.
+
+```html
+<button class="fn-button fn-button--primary" type="submit">
+  <svg class="fn-button__icon" aria-hidden="true" focusable="false">…</svg>
+  Save changes
+</button>
+```
+
+### 2.2 Text field
+
+**Anatomy, top to bottom:** label, optional helper text, input well, error message.
+
+* The label is always visible. Placeholder text is not a label and **MUST NOT** carry required information; it vanishes when the user starts typing and is not reliably announced.
+* Helper text uses `caption` in `text-muted`. Errors use `caption` in `accent-danger`, preceded by a 16px error icon.
+* Input well: `surface-sunken`, 1px `border-default`, `radius-md`, 44px minimum height. On focus the border becomes 2px `focus-ring`.
+
+**Error behaviour**
+
+1. Validate on blur, not on every keystroke. Exception: password strength meters and character counters may update live.
+2. After a failed submit, move focus to the first invalid field and announce the count: "2 fields need attention."
+3. Wire the message with `aria-describedby`, and set `aria-invalid="true"`. Do not use `role="alert"` on each field message, because three alerts in one frame get read over each other.
+4. Error text states the fix, not the failure. "Use 8 characters or more" beats "Invalid password".
+
+| Input type   | Mobile keyboard      | Autocomplete token      | Notes                              |
+|--------------|----------------------|-------------------------|------------------------------------|
+| Email        | `email`              | `email`                 | Lower-case on submit, not on type  |
+| Phone        | `tel`                | `tel`                   | Accept spaces and dashes           |
+| One-time code| `numeric`            | `one-time-code`         | Single field, not six boxes        |
+| Amount       | `decimal`            | `off`                   | Format on blur; keep raw on focus  |
+| Postcode     | `text`               | `postal-code`           | Upper-case display only            |
+
+> **Decision record 19.** One-time codes use a single field with a wide letter-spacing, not six separate boxes. Six boxes break paste, break password managers, and confuse screen readers, which announce "edit text" six times with no position. We accepted a less pretty design for a lot of fewer support tickets.
+
+### 2.3 Toggle
+
+A toggle changes a setting *immediately*. If the change needs a confirm step, use a checkbox in a form with a save button instead.
+
+* Track 52 by 32px, thumb 24px. The label sits on the left, the toggle on the right, in a row that is entirely tappable.
+* State **MUST** be exposed as `role="switch"` with `aria-checked`. Never rely on thumb position alone, and never label the two states "On" and "Off" inside the track, since the text is too small to meet contrast.
+* Haptic: a light tick on iOS and Android when the state changes.
+
+### 2.4 Toast and banner
+
+| Pattern    | Persists              | Interrupts focus | Use for                                   |
+|------------|-----------------------|------------------|-------------------------------------------|
+| Toast      | 6 seconds, pausable   | No               | Confirmation of something the user did    |
+| Banner     | Until dismissed       | No               | Ongoing conditions: offline, trial ending |
+| Dialog     | Until answered        | Yes              | Decisions that block further progress     |
+
+Toasts **MUST** pause their countdown on hover and on keyboard focus, and **MUST** be reachable by tabbing. A toast containing an action (for example "Undo") **MUST** live for at least 10 seconds. A toast that holds *no* information that is not already visible elsewhere should not be shown at all.
+
+Announce toasts through a polite live region that is present in the DOM from page load. Inserting a live region and its message in the same frame is a classic way to get silence.
+
+### 2.5 Data table
+
+Tables are for comparing, not for layout.
+
+* Header cells use `<th scope="col">`; row headers use `<th scope="row">`.
+* Numeric columns are right-aligned and use tabular figures (`font-variant-numeric: tabular-nums`).
+* Row height: 48px comfortable, 36px compact. Density is a user preference stored per account, not a per-table choice.
+* Sort controls are buttons inside the header cell, and the sorted column carries `aria-sort="ascending"` or `"descending"`.
+* On viewports narrower than 600px, tables become a stacked list in which each row is a card and each cell is a label-value pair. Do not offer horizontal scrolling for more than three columns of text.
+
+Sticky headers need `position: sticky` and a `surface-raised` background with a bottom border, not a shadow. Shadows on a sticky header are the first thing the kiosk build loses.
+
+### 2.6 Bottom sheet (mobile)
+
+* Three detents: peek (25% of screen height), half, and full. A sheet holding a form **MUST** open at full.
+* The drag handle is a 36 by 4px pill, but it is decorative. Dismissal **MUST** also be available as a visible "Close" button, since drag gestures are not available to every user.
+* Focus moves into the sheet on open and returns to the triggering control on close. Behind a modal sheet the rest of the app is inert (`inert` on web, `accessibilityViewIsModal` on iOS, `importantForAccessibility` on Android).
+* Scrim opacity 40% in light mode and 60% in dark.
+
+## 3. Accessibility rules that apply everywhere
+
+### 3.1 Targets and spacing
+
+1. Touch targets are at least 44 by 44 points. Adjacent targets are separated by at least `space-2`.
+2. Pointer targets are at least 24 by 24 CSS pixels, per the WCAG minimum; we aim for 32.
+3. Avoid placing destructive and constructive buttons side by side in the same row without a gap of at least `space-4`.
+
+### 3.2 Focus
+
+* Every interactive element has a visible focus style. Removing the outline without replacing it is a build failure.
+* Focus order follows reading order. If the DOM order and visual order differ, fix the DOM.
+* Never trap focus except inside a modal, and always provide Escape to leave it.
+* After a route change in a single-page app, move focus to the page's `h1` (give it `tabindex="-1"`) and update `document.title`.
+
+### 3.3 Naming and language
+
+* Icon-only buttons need a text name: `aria-label` on web, `contentDescription` on Android, `accessibilityLabel` on iOS. The name describes the action ("Delete invoice"), not the picture ("Trash can").
+* Set `lang` on the root element, and on any inline phrase in a different language.
+* Links say where they go. "Read the migration notes" is a link; "click here" is a bug.
+
+### 3.4 Dynamic content
+
+| Situation                              | Technique                                         |
+|----------------------------------------|---------------------------------------------------|
+| Form-wide error after submit           | Focus the summary heading; list links to fields   |
+| Result count after filtering           | Polite live region: "14 results"                  |
+| Progress that can finish               | `role="progressbar"` with min, max and now        |
+| Progress with unknown length           | Indeterminate bar, plus text "Working…" if >2 s   |
+| Content loaded on scroll               | Provide a "Load more" button; never only infinite |
+
+### 3.5 Testing checklist
+
+- [ ] Complete the main flow using only a keyboard.
+- [ ] Complete it with a screen reader (VoiceOver on iOS, TalkBack on Android, NVDA on Windows).
+- [ ] Set the OS text size to the maximum; confirm nothing is clipped or overlaps.
+- [ ] Turn on *reduce motion*; confirm no transform animations remain.
+- [ ] Zoom the browser to 400% at a 1280px-wide window; confirm no horizontal scroll for text content.
+- [ ] Switch to forced-colours / high-contrast mode; confirm icons and borders survive.
+- [ ] Run `npx fennel-audit --strict` and attach its output to the pull request.
+
+## 4. Using tokens in code
+
+On the web, tokens are CSS custom properties, generated from the JSON source:
+
+```css
+.fn-card {
+  background: var(--surface-raised);
+  color: var(--text-default);
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fn-card { transition: opacity var(--motion-quick) linear; }
+}
+```
+
+On Android, tokens become Compose theme values:
+
+```kotlin
+val card = Modifier
+    .background(FennelTheme.colors.surfaceRaised, RoundedCornerShape(FennelTheme.radius.md))
+    .padding(FennelTheme.space.s4)
+```
+
+On iOS they are exposed through an asset catalogue plus a Swift enum, `FennelSpace.s4` and so on.
+
+Do not mix. A screen that uses `var(--space-4)` for padding and a literal `15px` for margin has already lost the argument.
+
+## 5. Contributing
+
+1. Open a proposal in the `fennel-rfcs` repository. Include a screenshot, the states, and the accessibility contract. Proposals with no accessibility section are closed unread.
+2. The Platform Design crew reviews weekly, on Wednesdays.
+3. Accepted components ship behind a flag in the next minor release and graduate after two product teams have used them in production.
+4. Deprecations are announced one minor version ahead, kept for two, and then removed.
+
+### Changelog excerpt
+
+| Version | Date       | Change                                                              |
+|---------|------------|---------------------------------------------------------------------|
+| 4.2.0   | 2026-02-11 | Added bottom sheet detents; `Toast` action minimum raised to 10 s.  |
+| 4.1.0   | 2025-11-20 | `Toggle` exposes `role="switch"`; removed the "On/Off" track text.  |
+| 4.0.0   | 2025-09-03 | Amber text darkened; dropped `space-5`; role tokens made mandatory. |
+| 3.9.2   | 2025-07-16 | Fixed focus ring clipping inside `overflow: hidden` parents.        |
+
+Questions that this guide does not answer go in `#fennel`. If three people ask the same one, it gets a section here.

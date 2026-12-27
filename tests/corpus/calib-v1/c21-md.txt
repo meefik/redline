@@ -1,0 +1,160 @@
+# Leitfaden: Ein Bienenvolk im ersten Jahr führen
+
+*Handreichung des Imkervereins Rothenburg-Süd für Neuimker, Stand Februar*
+
+Dieser Leitfaden begleitet Sie durch das erste Jahr mit Ihrem Volk. Er ersetzt keinen Kurs und keine erfahrene Patin oder keinen erfahrenen Paten, soll aber die häufigsten Fragen beantworten, die im Vereinsheim jeden Frühling gestellt werden. Alle Zeitangaben gelten für unsere Lage auf etwa 420 Metern Höhe; im Tal verschieben sie sich um ein bis zwei Wochen nach vorn.
+
+## Inhalt
+
+1. Grundausstattung
+2. Der Jahresablauf
+3. Die Durchsicht: so geht es Schritt für Schritt
+4. Varroa-Behandlung
+5. Einfüttern und Überwintern
+6. Häufige Fehler
+7. Stockkarte führen
+
+## 1. Grundausstattung
+
+Kaufen Sie nicht alles auf einmal. Für das erste Jahr genügt Folgendes:
+
+- eine Beute im Zandermaß mit zwei Zargen, Boden mit Gitter und Deckel
+- 20 Rähmchen mit Mittelwänden aus eigenem Wachskreislauf oder von einem Händler Ihres Vertrauens
+- Smoker, Stockmeißel, Besen, Schleier und Handschuhe
+- ein Futtergefäß (Eimerfütterer oder Futtertasche)
+- Ameisensäure 60 % und eine Verdunstungsschale für die Sommerbehandlung
+
+Fragen Sie vor dem Kauf im Verein nach gebrauchtem Material. **Achtung:** Gebrauchte Waben und Beuten nur nehmen, wenn die Herkunft bekannt ist und der Bienensachverständige keinen Faulbrutverdacht im Umkreis gemeldet hat.
+
+### Kosten im Überblick
+
+| Posten | ungefähre Kosten | Bemerkung |
+|---|---|---|
+| Jungvolk (Ableger) | 120 bis 160 € | beim Vereinsmitglied, mit Königin |
+| Beute komplett | 180 bis 260 € | gebraucht deutlich günstiger |
+| Schutzkleidung | 70 bis 110 € | Schleier ist Pflicht, Jacke Geschmackssache |
+| Werkzeug | 40 € | Smoker nicht am billigsten Ende kaufen |
+| Behandlung, Futter | 60 € | Zuckerlösung für etwa 12 kg Zucker je Volk |
+
+## 2. Der Jahresablauf
+
+### Februar und März
+
+Noch nichts öffnen. Beobachten Sie den Flugbetrieb an milden Tagen über 10 °C: Fliegt das Volk, ist es lebendig. Das Gemüll auf der Windel verrät, wo gerade Brut sitzt.
+
+### April und Mai
+
+Sobald die Kirschblüte vorbei ist und die Temperatur über 15 °C liegt, machen Sie die erste Durchsicht. Ziel ist nicht, jede Wabe zu zeigen, sondern vier Dinge zu klären: Ist die Königin da (Eier!)? Gibt es genug Futter? Hat das Volk Platz? Gibt es Schwarmzellen?
+
+### Juni und Juli
+
+Hauptschwarmzeit endet, die Tracht läuft. Ab Mitte Juli wird nach der letzten Honigernte sofort behandelt.
+
+### August bis Oktober
+
+Auffüttern, zweite Kontrolle des Varroabefalls, Mäuseschutz anbringen.
+
+## 3. Die Durchsicht: so geht es Schritt für Schritt
+
+1. Wetter prüfen: mindestens 15 °C, kaum Wind, möglichst sonnig zwischen 11 und 15 Uhr.
+2. Smoker anzünden; als Brennstoff eignen sich trockene Holzspäne oder Jute. Er soll kühlen, kalten Rauch geben.
+3. Zwei bis drei kurze Stöße Rauch ins Flugloch, eine Minute warten.
+4. Deckel abheben, ablegen, **nicht** neben die Beute auf den Boden werfen.
+5. Die erste Wabe vorsichtig lösen und herausnehmen. Sie ist meist verkittet und leer oder mit Futter gefüllt.
+6. Jede weitere Wabe über der offenen Beute halten, damit eine herabfallende Königin nicht verloren geht.
+7. Notizen sofort machen, nicht am Abend aus dem Gedächtnis.
+8. Beute in umgekehrter Reihenfolge schließen, Rähmchen nicht quetschen.
+
+> Bewegen Sie sich langsam. Bienen mögen keine ruckartigen Bewegungen und keinen Atem direkt über der Wabe.
+
+## 4. Varroa-Behandlung
+
+Die Varroamilbe ist der wichtigste Grund für Völkerverluste. Ohne Behandlung stirbt ein Volk meist im zweiten oder dritten Winter.
+
+Typischer Ablauf in unserem Verein:
+
+```text
+Mitte Juli    letzte Honigernte, Honigräume entfernen
+Ende Juli     Ameisensäure-Kurzzeitbehandlung (2 Durchgänge)
+August        Befallskontrolle über Gemüllwindel, 3 Tage
+Anfang Sept.  bei Bedarf Nachbehandlung
+Dezember      Oxalsäure-Träufeln in der brutfreien Zeit
+```
+
+Für die Befallskontrolle gilt als Faustregel:
+
+| natürlicher Milbenfall pro Tag | Bewertung | Handlung |
+|---|---|---|
+| unter 1 | unkritisch | weiter beobachten |
+| 1 bis 5 | erhöht | Behandlung planen |
+| über 5 | kritisch | sofort behandeln |
+
+**Wichtig:** Beachten Sie die Anwendungshinweise auf der Packung und tragen Sie bei Säuren Handschuhe und Schutzbrille. Dosieren Sie nie nach Gefühl.
+
+## 5. Einfüttern und Überwintern
+
+Ein Volk braucht bis zum Frühjahr etwa 16 bis 20 kg Wintervorrat. Rechnen Sie nach: Was die Waben schon enthalten, wird abgezogen. Der Rest kommt als Zuckerlösung im Verhältnis 3:2 (Zucker zu Wasser) in Portionen von etwa 4 Litern.
+
+```python
+# Kleiner Rechner für den Vereinsstammtisch
+def fehlendes_futter(vorrat_kg: float, ziel_kg: float = 18.0) -> float:
+    """Gibt die noch nötige Zuckermenge in Kilogramm zurück."""
+    fehlt = max(ziel_kg - vorrat_kg, 0.0)
+    return round(fehlt, 1)
+
+print(fehlendes_futter(7.5))   # 10.5 kg Zucker
+```
+
+Das Einfüttern sollte bis Mitte September abgeschlossen sein, damit die Bienen den Sirup noch in Ruhe umtragen und verdeckeln können. Danach: Fluglochkeil gegen Mäuse einsetzen, Beute auf Windschutz prüfen und in Ruhe lassen.
+
+## 6. Häufige Fehler
+
+- **Zu oft öffnen.** Jede Durchsicht kostet das Volk Wärme und Zeit. Alle sieben bis zehn Tage reicht im Frühjahr völlig.
+- **Zu spät behandeln.** Wer erst im September beginnt, behandelt Winterbienen, die schon geschädigt sind.
+- **Honig zu früh schleudern.** Nur verdeckelte Waben oder solche mit weniger als 18 % Wassergehalt verwenden.
+- **Keine Stockkarte.** Ohne Aufzeichnungen wiederholt man jeden Fehler.
+- **Stand im Dauerschatten oder in einer Mulde.** Die Feuchte im Winter ist gefährlicher als Kälte.
+
+## 7. Stockkarte führen
+
+Legen Sie für jedes Volk eine Karte an. Ein Beispiel für einen Eintrag:
+
+| Datum | Wetter | Königin | Brutwaben | Futter | Bemerkung |
+|---|---|---|---|---|---|
+| 14.04. | 17 °C, sonnig | ja, Eier | 3 | reichlich | Rähmchen 5 erweitert |
+| 22.04. | 13 °C, bewölkt | ja | 5 | mittel | Honigraum aufgesetzt |
+| 03.05. | 19 °C, sonnig | ja | 7 | wenig | zwei Schwarmzellen entfernt |
+
+Wer mag, kann die Karten auch in einer Tabellenkalkulation führen. Wichtig ist nur, dass Sie jede Beobachtung mit Datum festhalten.
+
+## Zum Schluss
+
+Rechnen Sie im ersten Jahr nicht mit Honig. Wenn das Volk gesund und stark in den Winter geht, haben Sie alles richtig gemacht. Bei Fragen erreichen Sie die Paten-Runde jeden ersten Donnerstag im Monat um 19:30 Uhr im Vereinsheim, Eingang hinter der Scheune.
+
+## Anhang A: Checkliste für den Bienenstand
+
+Drucken Sie diese Liste aus und hängen Sie sie in die Gerätekiste. Sie ist so aufgebaut, dass Sie sie in zehn Minuten abarbeiten können.
+
+- [ ] Smoker gefüllt, Brennstoff trocken, Feuerzeug dabei
+- [ ] Stockmeißel und Besen griffbereit
+- [ ] Schleier ohne Löcher, Reißverschluss geschlossen
+- [ ] Ersatzrähmchen und eine leere Zarge für Notfälle
+- [ ] Wasser zum Händewaschen, Seife ohne starken Duft
+- [ ] Stockkarte und Stift, wetterfest verpackt
+
+## Anhang B: Wann Sie Hilfe holen sollten
+
+Rufen Sie ohne Zögern eine erfahrene Imkerin oder einen erfahrenen Imker, wenn Sie eines der folgenden Zeichen sehen:
+
+1. Brutwaben mit eingesunkenen, durchlöcherten Zelldeckeln und fadenziehendem Inhalt. Das kann Faulbrut sein und ist **anzeigepflichtig**.
+2. Viele tote Bienen vor dem Flugloch an einem milden Tag ohne erkennbare Ursache.
+3. Ein Volk, das trotz guter Tracht nicht wächst und keine Eier mehr zeigt: Die Königin ist vielleicht verloren.
+4. Bienen mit verkrüppelten Flügeln, die vor der Beute herumkrabbeln. Das deutet auf einen hohen Varroabefall hin.
+
+Notieren Sie vor dem Anruf, was Sie gesehen haben, und machen Sie, wenn möglich, ein Foto der betroffenen Wabe. Das spart am Telefon viele Rückfragen.
+
+## Anhang C: Literatur und Bezugsquellen
+
+Der Verein führt eine kleine Leihbibliothek mit Fachbüchern zur Bienenhaltung, zur Königinnenzucht und zur Bienenkrankheitenlehre. Sie ist während der Stammtische geöffnet. Wachs, Mittelwände und Futtersirup bestellen wir zweimal im Jahr gemeinsam, das senkt den Preis spürbar. Die nächste Sammelbestellung läuft bis Ende April; melden Sie sich bei der Kassenwartin.
+
+Viel Freude mit Ihrem ersten Volk und gutes Wetter bei der ersten Durchsicht.

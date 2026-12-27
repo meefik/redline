@@ -1,0 +1,309 @@
+// HarborTycoon/Simulation/TradeRouteSimulator.cs
+//
+// Tick-based simulation of merchant ships moving cargo between ports.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace HarborTycoon.Simulation
+{
+    /// <summary>Goods that can be bought, carried and sold.</summary>
+    public enum Commodity
+    {
+        Salt,
+        Timber,
+        Pearls,
+        Lamp Oil,
+        Barley,
+        Copper
+    }
+
+    /// <summary>Immutable description of a port and its local economy.</summary>
+    public sealed record Port(
+        int Id,
+        string Name,
+        double X,
+        double Y,
+        IReadOnlyDictionary<Commodity, double> BasePrice,
+        IReadOnlyDictionary<Commodity, double> ProductionPerDay);
+
+    public enum ShipState
+    {
+        Docked,
+        Loading,
+        Sailing,
+        Unloading,
+        Wrecked
+    }
+
+    /// <summary>A single hull. Mutable, owned by the simulator.</summary>
+    public sealed class Ship
+    {
+        public int Id { get; init; }
+        public string Name { get; init; } = "";
+        public double Speed { get; init; }          // map units per day
+        public int HoldCapacity { get; init; }      // crates
+        public ShipState State { get; set; } = ShipState.Docked;
+        public int CurrentPort { get; set; }
+        public int DestinationPort { get; set; } = -1;
+        public double Progress { get; set; }        // 0..1 along the active leg
+        public Dictionary<Commodity, int> Hold { get; } = new();
+        public double Hull { get; set; } = 1.0;      // 1 = sound, 0 = lost
+
+        public int CratesAboard => Hold.Values.Sum();
+        public int FreeSpace => HoldCapacity - CratesAboard;
+    }
+
+    public abstract record SimEvent(int Day);
+    public sealed record ShipArrived(int Day, int ShipId, int PortId) : SimEvent(Day);
+    public sealed record TradeCompleted(int Day, int ShipId, Commodity Good, int Crates, double Profit) : SimEvent(Day);
+    public sealed record StormDamage(int Day, int ShipId, double HullLost) : SimEvent(Day);
+    public sealed record ShipLost(int Day, int ShipId) : SimEvent(Day);
+
+    /// <summary>
+    /// Advances the world one day at a time. Prices respond to stock levels:
+    /// a port holding more than its target stock discounts a good, a port
+    /// that is nearly out charges a premium.
+    /// </summary>
+    public sealed class TradeRouteSimulator
+    {
+        private const double StockTargetDays = 6.0;
+        private const double MaxPriceSwing = 0.65;
+        private const double StormChancePerDayAtSea = 0.035;
+
+        private readonly Random _rng;
+        private readonly List<Port> _ports;
+        private readonly List<Ship> _ships = new();
+        private readonly Dictionary<(int port, Commodity good), double> _stock = new();
+        private readonly List<SimEvent> _events = new();
+
+        public int Day { get; private set; }
+        public double Treasury { get; private set; }
+
+        public TradeRouteSimulator(IEnumerable<Port> ports, int seed, double startingGold)
+        {
+            _ports = ports.OrderBy(p => p.Id).ToList();
+            _rng = new Random(seed);
+            Treasury = startingGold;
+
+            foreach (var port in _ports)
+            {
+                foreach (var (good, perDay) in port.ProductionPerDay)
+                {
+                    // Start every port with a few days of production on hand.
+                    _stock[(port.Id, good)] = perDay * StockTargetDays * 0.8;
+                }
+            }
+        }
+
+        public IReadOnlyList<Ship> Ships => _ships;
+        public IReadOnlyList<SimEvent> Events => _events;
+
+        public Ship AddShip(string name, double speed, int hold, int homePort)
+        {
+            var ship = new Ship
+            {
+                Id = _ships.Count + 1,
+                Name = name,
+                Speed = speed,
+                HoldCapacity = hold,
+                CurrentPort = homePort
+            };
+            _ships.Add(ship);
+            return ship;
+        }
+
+        /// <summary>Price of one crate at a port, today.</summary>
+        public double PriceOf(int portId, Commodity good)
+        {
+            var port = _ports[portId];
+            if (!port.BasePrice.TryGetValue(good, out var basePrice))
+                return double.NaN; // the port does not trade this good at all
+
+            double produced = port.ProductionPerDay.GetValueOrDefault(good, 0.5);
+            double target = Math.Max(1.0, produced * StockTargetDays);
+            double held = _stock.GetValueOrDefault((portId, good), 0.0);
+
+            // Ratio 1 means exactly on target. Clamp the swing so a glut never
+            // makes a good worthless and a famine never makes it unaffordable.
+            double scarcity = 1.0 - Math.Clamp(held / target, 0.0, 2.0) / 1.0;
+            double swing = Math.Clamp(scarcity * 0.5, -MaxPriceSwing, MaxPriceSwing);
+            return Math.Round(basePrice * (1.0 + swing), 2);
+        }
+
+        public double Distance(int a, int b)
+        {
+            double dx = _ports[a].X - _ports[b].X;
+            double dy = _ports[a].Y - _ports[b].Y;
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        /// <summary>
+        /// Chooses the most profitable (good, destination) pair for a ship
+        /// sitting in port, accounting for travel time. Returns null when no
+        /// route beats the cost of simply waiting.
+        /// </summary>
+        public (Commodity good, int dest, double perDay)? FindBestRoute(Ship ship)
+        {
+            (Commodity, int, double)? best = null;
+
+            foreach (var dest in _ports.Where(p => p.Id != ship.CurrentPort))
+            {
+                double days = Math.Max(1.0, Distance(ship.CurrentPort, dest.Id) / ship.Speed);
+
+                foreach (Commodity good in Enum.GetValues<Commodity>())
+                {
+                    double buy = PriceOf(ship.CurrentPort, good);
+                    double sell = PriceOf(dest.Id, good);
+                    if (double.IsNaN(buy) || double.IsNaN(sell)) continue;
+
+                    int available = (int)Math.Floor(_stock.GetValueOrDefault((ship.CurrentPort, good), 0));
+                    int crates = Math.Min(available, ship.FreeSpace);
+                    if (crates <= 0 || buy * crates > Treasury) continue;
+
+                    double profit = (sell - buy) * crates;
+                    double perDay = profit / days;
+                    if (perDay > 0.5 && (best is null || perDay > best.Value.Item3))
+                        best = (good, dest.Id, perDay);
+                }
+            }
+
+            return best;
+        }
+
+        public void Step()
+        {
+            Day++;
+            ProduceGoods();
+
+            foreach (var ship in _ships.Where(s => s.State != ShipState.Wrecked))
+            {
+                switch (ship.State)
+                {
+                    case ShipState.Docked:
+                        TryDepart(ship);
+                        break;
+                    case ShipState.Sailing:
+                        Sail(ship);
+                        break;
+                    default:
+                        // Loading and unloading complete inside a single day in
+                        // this model, so these states are only visible to the UI.
+                        ship.State = ShipState.Docked;
+                        break;
+                }
+            }
+        }
+
+        public void Run(int days)
+        {
+            for (int i = 0; i < days; i++) Step();
+        }
+
+        private void ProduceGoods()
+        {
+            foreach (var port in _ports)
+            foreach (var (good, perDay) in port.ProductionPerDay)
+            {
+                var key = (port.Id, good);
+                double cap = perDay * StockTargetDays * 2.5; // warehouses are finite
+                _stock[key] = Math.Min(cap, _stock.GetValueOrDefault(key, 0) + perDay);
+            }
+        }
+
+        private void TryDepart(Ship ship)
+        {
+            var route = FindBestRoute(ship);
+            if (route is null) return;
+
+            var (good, dest, _) = route.Value;
+            double buy = PriceOf(ship.CurrentPort, good);
+            int available = (int)Math.Floor(_stock[(ship.CurrentPort, good)]);
+            int crates = Math.Min(available, ship.FreeSpace);
+
+            _stock[(ship.CurrentPort, good)] -= crates;
+            Treasury -= buy * crates;
+            ship.Hold[good] = ship.Hold.GetValueOrDefault(good) + crates;
+
+            ship.DestinationPort = dest;
+            ship.Progress = 0;
+            ship.State = ShipState.Sailing;
+        }
+
+        private void Sail(Ship ship)
+        {
+            double leg = Distance(ship.CurrentPort, ship.DestinationPort);
+            ship.Progress += ship.Speed / Math.Max(leg, 0.001);
+
+            if (_rng.NextDouble() < StormChancePerDayAtSea)
+            {
+                double damage = 0.1 + _rng.NextDouble() * 0.3;
+                ship.Hull -= damage;
+                _events.Add(new StormDamage(Day, ship.Id, damage));
+
+                if (ship.Hull <= 0)
+                {
+                    ship.State = ShipState.Wrecked;
+                    ship.Hold.Clear();
+                    _events.Add(new ShipLost(Day, ship.Id));
+                    return;
+                }
+            }
+
+            if (ship.Progress < 1.0) return;
+
+            ship.CurrentPort = ship.DestinationPort;
+            ship.DestinationPort = -1;
+            ship.Progress = 0;
+            ship.State = ShipState.Docked;
+            _events.Add(new ShipArrived(Day, ship.Id, ship.CurrentPort));
+            SellCargo(ship);
+            ship.Hull = Math.Min(1.0, ship.Hull + 0.15); // drydock repairs
+        }
+
+        private void SellCargo(Ship ship)
+        {
+            foreach (var (good, crates) in ship.Hold.ToList())
+            {
+                if (crates == 0) continue;
+
+                double price = PriceOf(ship.CurrentPort, good);
+                if (double.IsNaN(price)) continue; // keep the crates for the next port
+
+                double revenue = price * crates;
+                Treasury += revenue;
+                _stock[(ship.CurrentPort, good)] =
+                    _stock.GetValueOrDefault((ship.CurrentPort, good)) + crates;
+                ship.Hold[good] = 0;
+
+                _events.Add(new TradeCompleted(Day, ship.Id, good, crates, revenue));
+            }
+        }
+
+    }
+
+    public static class Archipelago
+    {
+        /// <summary>The five-port starter map shipped with the prototype.</summary>
+        public static IEnumerable<Port> Starter()
+        {
+            yield return new Port(0, "Tern Quay", 2, 3,
+                new Dictionary<Commodity, double> { [Commodity.Salt] = 12, [Commodity.Barley] = 9, [Commodity.Copper] = 41 },
+                new Dictionary<Commodity, double> { [Commodity.Salt] = 14, [Commodity.Barley] = 6 });
+            yield return new Port(1, "Marrow Sound", 11, 4,
+                new Dictionary<Commodity, double> { [Commodity.Timber] = 17, [Commodity.Salt] = 20, [Commodity.Pearls] = 88 },
+                new Dictionary<Commodity, double> { [Commodity.Timber] = 11 });
+            yield return new Port(2, "Little Vesper", 6, 12,
+                new Dictionary<Commodity, double> { [Commodity.Pearls] = 70, [Commodity.Barley] = 14 },
+                new Dictionary<Commodity, double> { [Commodity.Pearls] = 2, [Commodity.Barley] = 3 });
+            yield return new Port(3, "Ashgate", 16, 14,
+                new Dictionary<Commodity, double> { [Commodity.Copper] = 34, [Commodity.Timber] = 26 },
+                new Dictionary<Commodity, double> { [Commodity.Copper] = 5 });
+            yield return new Port(4, "Quillhaven", 1, 15,
+                new Dictionary<Commodity, double> { [Commodity.Timber] = 22, [Commodity.Salt] = 15, [Commodity.Copper] = 48 },
+                new Dictionary<Commodity, double> { [Commodity.Salt] = 4 });
+        }
+    }
+
+}

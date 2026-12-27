@@ -1,0 +1,182 @@
+# Data Protection and Records Policy: Ardmoor Regional Health Trust
+
+**Document ref:** ART-DP-004 · **Version:** 6.2 (supersedes 6.1 of 11 October 2023) · **Owner:** Information Governance Office (IGO) · **Next review:** 30 April 2026
+
+> Where this policy and a clinical protocol conflict on the retention of a *clinical* record, the protocol prevails. Where they conflict on any other record, this policy prevails. If you cannot tell which kind of record you hold, ask the IGO before you delete it, not after.
+
+## 1. Scope and status
+
+1.1 This policy binds every employee, bank worker, locum, student placement, volunteer and contractor who processes personal data on behalf of the Trust. It covers data in any medium, including:
+
+- paper files in ward cabinets and the basement store at the Carrow Lane annexe;
+- electronic records in the patient administration system ("PAS", currently *Meridian 9*), the radiology archive, and the e-rostering tool;
+- audio recordings of the telephone triage line (`TRIAGE-N`), which are personal data even when the caller declines to give a name;
+- images from the 61 CCTV cameras listed in [Schedule C of the Estates Security Standard](https://intranet.ardmoor.example/estates/security-standard#schedule-c);
+- messages in the staff chat system, where they contain information about an identifiable patient or colleague.
+
+1.2 It does not cover anonymised data, but see section 7.4 on what the Trust treats as anonymised. A dataset with fewer than 11 individuals in any cell is *not* treated as anonymised for the purposes of this policy, whatever the analyst believes about the other columns.
+
+## 2. Roles
+
+| Role | Holder (2025) | Principal duties |
+|---|---|---|
+| Senior Information Risk Owner (SIRO) | Director of Finance and Corporate Services | Owns the information risk register; signs off the annual assurance return |
+| Data Protection Officer (DPO) | Head of IG, reporting directly to the Board | Independent advice; does *not* decide purposes or means |
+| Caldicott Guardian | Consultant geriatrician, 0.2 WTE | Approves disclosure of identifiable patient information outside the care team |
+| Information Asset Owner (IAO) | One per asset, normally a service manager | Keeps the asset register entry accurate to within 90 days |
+| Information Asset Administrator (IAA) | Delegated by the IAO | Day-to-day access and deletion tasks |
+
+### 2.1 What the DPO may not do
+
+- decide whether a processing activity goes ahead;
+- sign a data protection impact assessment (DPIA) as author, since this creates a conflict with the DPO's duty to advise on it;
+- be asked to carry out the deletion runs in section 6, because doing so would make the DPO the controller's operative.
+
+## 3. Principles applied
+
+3.1 **Lawfulness.** Every processing activity must name a lawful basis and, for special category data, a condition under Article 9. The IAO records both in the register on the form `IG-12`.
+
+3.2 **Purpose limitation.** Data collected for direct care may not be reused for any of the following without a documented decision from the Caldicott Guardian:
+
+1. research, other than service evaluation that the Trust's Research Governance Panel has classified in writing as *not research*;
+2. commissioning analytics, other than the standard submissions listed in the Annex to ART-DP-009;
+3. disciplinary proceedings against the patient's carer, unless:
+   1. the carer is a member of staff, **and**
+   2. the data is needed to show that a safeguarding referral was made, **and**
+   3. a senior manager other than the one conducting the proceedings has agreed.
+
+3.3 **Minimisation.** Forms must not request a field unless the IAO can name the person who will read it. See the table in section 5 for the common casualties of this rule.
+
+## 4. Individual rights
+
+4.1 A request is "received" when it reaches *any* member of staff in *any* form, including a comment under a social media post. The clock then runs for one calendar month. The IGO calculates the end date using the following rule: take the date of receipt; add one month; if that day does not exist in the target month, take the last day of that month; if the resulting day is a Saturday, Sunday or public holiday, the deadline is *not* extended.
+
+4.2 The IGO may extend by up to two further months only where the request is complex or the volume of requests from that individual is exceptional. In practice the Trust has relied on this for 4 of 1,908 requests in 2024.
+
+4.3 **Fees.** None, save for a "reasonable fee" for repeated copies of the same material; the figure is £11.00 per additional copy set, and the IGO must record why it is reasonable on form `IG-31`.
+
+4.4 Handling a subject access request (SAR):
+
+- **Receipt**
+  - Log on the tracker (reference `SAR-yyyy-nnnn`).
+  - Verify identity: *proportionately*. A patient known to the ward does not need to produce a passport.
+  - Where a third party asks on the patient's behalf, obtain written authority dated within 12 months.
+- **Gathering**
+  - IAOs have 9 working days to return material.
+  - Search PAS, the e-mail archive (keyword set agreed with the IGO), and paper files.
+  - Do **not** search backups unless the IGO directs it in writing; backups are not accessible to ordinary search and the Trust's position is that they are out of reach "without disproportionate effort".
+- **Redaction**
+  - Remove third-party data unless the third party has consented or it is reasonable to disclose without consent.
+  - Staff names are normally *not* removed from clinical entries they authored.
+  - Record each redaction ground in the log using the code list below.
+
+Redaction codes:
+
+| Code | Ground |
+|---|---|
+| R1 | Serious harm to physical or mental health (Caldicott Guardian decision only) |
+| R2 | Third-party personal data, no consent, disclosure unreasonable |
+| R3 | Legal professional privilege |
+| R4 | Prevention or detection of crime, where disclosure would prejudice it |
+| R5 | Management forecasting; limited to the three-year financial plan |
+
+## 5. Collection: fields that routinely fail the minimisation test
+
+| Form / system | Field | Problem | Action |
+|---|---|---|---|
+| Outpatient registration (`OP-1`) | Religion | No clinical use identified in 7 of 9 services | Make optional; delete from 7 services |
+| Staff accident report | National Insurance number | Not required to investigate | Remove; reconcile via the payroll ID |
+| Volunteer application | Marital status | No lawful basis | Delete from form and from 2019–2023 records |
+| Triage line script | Caller's postcode, *always* | Needed only where an ambulance is to be dispatched | Ask only where a dispatch decision is likely |
+
+## 6. Retention and disposal
+
+6.1 Records are kept for the period in the schedule below, **counted from the trigger event, not from creation**, and are reviewed before destruction. If a record is subject to a legal hold, a pending inquiry, or a request that has not been answered, the period stops running and the IAO must notify the IGO by the next working day.
+
+### 6.2 Retention schedule
+
+| Record class | Trigger | Retention | Disposal action |
+|---|---|---|---|
+| Adult health record (general) | Last entry | 8 years | Review, then destroy |
+| Children's health record | 25th birthday (or 26th if entry at 17) | to that date | Review, then destroy |
+| Maternity record | Birth of the last child | 25 years | Review; some to the place of deposit |
+| Mental health record (detained patients) | Discharge from detention | 20 years, or 8 years after death | Review, then destroy |
+| Records of a patient who has died | Date of death | 8 years | Review, then destroy |
+| Radiology images (adult) | Date of examination | 11 years | Delete from PACS and the offline cartridge |
+| Telephone triage recordings | Date of call | 3 years; 7 where a complaint was opened | Automated deletion; confirm quarterly |
+| CCTV (general) | Recording date | 31 days | Overwritten |
+| CCTV (incident clip) | Incident closure | 6 years | Delete manually; log on `IG-44` |
+| Complaints files | Closure of the complaint | 10 years | Destroy |
+| Staff personnel file | Leaving date | 6 years; summary to age 75 | Destroy, keep summary |
+| Unsuccessful job applications | Closing date of the vacancy | 6 months | Destroy |
+| Occupational health record (ionising radiation) | Termination of employment | until the person is 75, or 30 years from last entry if that is later | Review |
+| Staff chat messages | Date of message | 90 days, unless exported to a record | Auto-purge |
+
+6.3 **Exceptions.** A retention period may be extended only by the SIRO, in writing, for one of the following reasons:
+
+- the record is subject to a public inquiry, including the 2022–2025 Brenmore Ward inquiry (see ART-INQ-001 for the current list of held classes);
+- a claim has been intimated or issued;
+- the record has research value and ethical approval for retention has been granted, in which case it must be pseudonymised, with the key held by the IGO and not by the research team.
+
+6.4 **Destruction.**
+
+1. Paper is shredded to the cross-cut standard (particle size not exceeding 160 mm²) by the approved contractor, which gives a certificate for each collection.
+2. Electronic media is wiped by overwriting three times, or, for solid-state devices, cryptographically erased, with the key destruction logged.
+3. Where a record is destroyed, a *stub entry* is kept in the destruction register for 20 years: record class, period, date, authoriser and (where there is a patient identifier) the identifier, *but not the content*.
+
+## 7. Sharing and processors
+
+7.1 Contracts with processors must contain the terms required by Article 28, and in addition:
+
+- audit rights exercisable on 10 working days' notice;
+- a duty to notify the Trust of a personal data breach "without undue delay and in any event within 24 hours of becoming aware" (the statutory period for the Trust is 72 hours, so the contractor's period is deliberately tighter);
+- return or deletion at the end of the contract, **at the Trust's choice**, with a certificate within 30 days.
+
+7.2 Transfers outside the UK require a transfer risk assessment on form `IG-60` and approval by the DPO. Pending approval, nothing is sent. The Trust currently relies on the UK addendum for two suppliers (the e-rostering vendor and the dictation-software vendor).
+
+7.3 Disclosures to the police are decided by the IGO, not by ward staff, except in an emergency where a person is at risk of serious harm; in that case record the disclosure on form `IG-19` *within 24 hours*.
+
+7.4 Statistical outputs for publication: suppress any cell below 11; round all other cells to the nearest 5; do not publish a table whose complementary cells would allow the suppressed value to be derived by subtraction.
+
+## 8. Breaches
+
+8.1 Report every suspected breach to `ig.incident@ardmoor.example` *immediately*, and in any case within 4 hours of becoming aware of it. A suspected breach is any of: loss, theft, misdirected post or e-mail, unauthorised access, a device left unattended and unlocked in a public area, or a sent message that cannot be recalled.
+
+8.2 The IGO scores each incident from 1 to 5 for severity and likelihood, then looks up the product:
+
+| Product | Category | Reporting |
+|---|---|---|
+| 1–5 | Green | Internal log only |
+| 6–11 | Amber | Reviewed monthly by the SIRO |
+| 12–19 | Red | DPO notified within 24 hours; decision on notification to the regulator |
+| 20–25 | Black | SIRO and Chief Executive notified immediately |
+
+8.3 Notification to the regulator is made within 72 hours where the breach is likely to result in a risk to individuals. The 72 hours run from the moment the Trust is "aware", which the Trust treats as the time at which the IGO has a reasonable degree of certainty that a breach has occurred, *not* the time of the first report by a member of staff.
+
+## 9. Code snippets used by IGO staff
+
+The IGO runs a quarterly check that flags overdue records. The query below is the one used on the PAS reporting replica:
+
+```sql
+SELECT r.record_id, r.class_code, r.trigger_date,
+       r.trigger_date + c.retention_interval AS due_date
+FROM   records r
+JOIN   retention_classes c USING (class_code)
+WHERE  r.hold_flag = false
+  AND  r.trigger_date + c.retention_interval < current_date - interval '30 days'
+ORDER  BY due_date;
+```
+
+Rows returned are *candidates*, not instructions. The IAO reviews each and signs `IG-27` before anything is deleted. Do not run the query against the live PAS database: use the replica `meridian-rpt-02`.
+
+## 10. Training
+
+Every member of staff completes the 40-minute module `IG-ESS-1` within 4 weeks of starting and every 12 months after. Completion is a precondition of a smartcard being issued with the role code `R0260` or higher. Compliance for the Trust at the end of March 2025 was 94.2%; the target is 95%.
+
+## Annex A: Revision history
+
+| Version | Date | Author | Change |
+|---|---|---|---|
+| 6.0 | 14 Feb 2023 | R. Quillfeather | Added section 8.2 scoring matrix |
+| 6.1 | 11 Oct 2023 | R. Quillfeather | Changed CCTV retention from 28 to 31 days |
+| 6.2 | 22 Jan 2025 | S. Obuya-Lind | Added chat message retention; amended redaction code R5 |

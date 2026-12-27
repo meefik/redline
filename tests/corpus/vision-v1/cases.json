@@ -1,0 +1,336 @@
+[
+ {
+  "name": "shapes",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "shapes.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": "What is in this picture?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The picture shows three shapes in a row: a red circle on the left, a blue square in the middle and a green triangle on the right. Below them, black text reads \"three shapes\"."
+   }
+  ]
+ },
+ {
+  "name": "chart",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "chart.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": "Which fruit sold the most, and how much?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "Plums sold the most, at 63 kg. Apples came second with 42 kg, then pears with 17 kg and figs with 8 kg, for a total of 130 kg in May."
+   }
+  ]
+ },
+ {
+  "name": "notice",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "notice.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": "When is the quay closed, and where do ferries leave from?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The north quay is closed from 6 to 19 March while the fenders are replaced. Ferries to Skerry Point leave from berth 3 during that time, and tickets bought for the north quay stay valid."
+   }
+  ]
+ },
+ {
+  "name": "code",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Explain this: "
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "code.png"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "This is Euclid's algorithm for the greatest common divisor. While b is not zero, the pair (a, b) becomes (b, a % b). For 84 and 36 it prints 12."
+   }
+  ]
+ },
+ {
+  "name": "table",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "table.jpg"
+      }
+     },
+     {
+      "type": "text",
+      "text": "When does the train from Brook leave?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The train from Brook is R33, and it departs at 09:10."
+   }
+  ]
+ },
+ {
+  "name": "digits",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Read the digits."
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "digits.png"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The digits are 7 3 9 1 0 4 6 2 5 8."
+   }
+  ]
+ },
+ {
+  "name": "tiny",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "tiny.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": "Describe it."
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "A small black square sits in the middle of a yellow background."
+   }
+  ]
+ },
+ {
+  "name": "ring",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "ring.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": "What colour is the circle?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The large circle is blue, with a smaller, paler circle at its centre."
+   }
+  ]
+ },
+ {
+  "name": "dusk",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "dusk.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": "What word is written here?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The word is \"DUSK\", written in white over a grey gradient that goes from dark at the top to light at the bottom."
+   }
+  ]
+ },
+ {
+  "name": "two_images",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "First: "
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "shapes.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": " Second: "
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "table.jpg"
+      }
+     },
+     {
+      "type": "text",
+      "text": " What differs?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The first image shows a red circle, a blue square and a green triangle. The second is a timetable of three trains: R21 from Alden, R33 from Brook and X5 from Corrie."
+   }
+  ]
+ },
+ {
+  "name": "grid",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "grid.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": "How are the tiles numbered?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The tiles are numbered from 1 to 48, left to right and then top to bottom, in six rows of eight."
+   }
+  ]
+ },
+ {
+  "name": "long",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "\n\nNow look at this chart."
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "chart.png"
+      }
+     },
+     {
+      "type": "text",
+      "text": "Which bar is shortest?"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The shortest bar is figs, at 8 kg."
+   }
+  ],
+  "prefix": [
+   "g01-2-prose.txt",
+   1900
+  ]
+ },
+ {
+  "name": "long_after",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "notice.png"
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "The notice says the north quay closes in March and that ferries use berth 3."
+   }
+  ],
+  "suffix": [
+   "g03-1-prose.txt",
+   0
+  ]
+ }
+]

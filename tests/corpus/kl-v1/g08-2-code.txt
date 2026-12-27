@@ -1,0 +1,291 @@
+;;;; mini-lisp.lisp -- a small interpreter for a tiny language ("Tidepool"),
+;;;; written in Common Lisp, with a test suite at the bottom.
+;;;;
+;;;; Tidepool is a lexically scoped, eager language with integers, strings,
+;;;; booleans, lists, first-class closures, tail calls, and these forms:
+;;;;   (def name expr)         define in the current frame
+;;;;   (set! name expr)        assign an existing binding
+;;;;   (fn (a b ...) body...)  closure; (fn (a . rest) ...) is variadic
+;;;;   (if c t e)  (cond (c e)... (else e))  (do e...)  (let ((n v)...) body...)
+;;;;   (and ...) (or ...) (quote x) (while c body...)
+
+(defpackage :tidepool (:use :cl))
+(in-package :tidepool)
+
+;;; ------------------------------------------------------------------
+;;; Reader: a hand-written tokenizer, so Tidepool symbols are case-sensitive
+;;; and are not CL symbols (we intern them as keywords in a private table).
+;;; ------------------------------------------------------------------
+
+(defvar *symtab* (make-hash-table :test 'equal))
+
+(defun tsym (name)
+  "Intern NAME as a Tidepool symbol (a unique CL symbol in package :tidepool)."
+  (or (gethash name *symtab*)
+      (setf (gethash name *symtab*) (make-symbol name))))
+
+(defun tokenize (text)
+  (let ((tokens '()) (i 0) (n (length text)))
+    (loop while (< i n) do
+      (let ((c (char text i)))
+        (cond
+          ((member c '(#\Space #\Tab #\Newline #\Return)) (incf i))
+          ((char= c #\;)                       ; comment to end of line
+           (loop while (and (< i n) (char/= (char text i) #\Newline)) do (incf i)))
+          ((member c '(#\( #\) #\'))
+           (push (string c) tokens) (incf i))
+          ((char= c #\")                       ; string literal with \" escapes
+           (let ((out (make-string-output-stream)))
+             (incf i)
+             (loop
+               (when (>= i n) (error "unterminated string"))
+               (let ((d (char text i)))
+                 (cond ((char= d #\") (incf i) (return))
+                       ((and (char= d #\\) (< (1+ i) n))
+                        (write-char (char text (1+ i)) out) (incf i 2))
+                       (t (write-char d out) (incf i)))))
+             (push (list :str (get-output-stream-string out)) tokens)))
+          (t
+           (let ((start i))
+             (loop while (and (< i n)
+                              (not (member (char text i)
+                                           '(#\Space #\Tab #\Newline #\Return
+                                             #\( #\) #\; #\"))))
+                   do (incf i))
+             (push (subseq text start i) tokens))))))
+    (nreverse tokens)))
+
+(defun parse-atom (tok)
+  (cond ((and (consp tok) (eq (car tok) :str)) (second tok))
+        ((string= tok "#t") :true)
+        ((string= tok "#f") :false)
+        ((string= tok "nil") nil)
+        ((and (plusp (length tok))
+              (every #'digit-char-p (string-left-trim "-" tok))
+              (plusp (length (string-left-trim "-" tok))))
+         (parse-integer tok))
+        (t (tsym tok))))
+
+(defun read-forms (text)
+  "Parse TEXT into a list of Tidepool expressions."
+  (let ((tokens (tokenize text)))
+    (labels ((next () (pop tokens))
+             (read-expr ()
+               (let ((tok (next)))
+                 (cond ((null tok) (error "unexpected end of input"))
+                       ((equal tok "(") (read-list))
+                       ((equal tok ")") (error "unexpected )"))
+                       ((equal tok "'") (list (tsym "quote") (read-expr)))
+                       (t (parse-atom tok)))))
+             (read-list ()
+               (let ((items '()))
+                 (loop
+                   (cond ((null tokens) (error "missing )"))
+                         ((equal (car tokens) ")") (next) (return (nreverse items)))
+                         ;; dotted tail: (a . rest)
+                         ((equal (car tokens) ".")
+                          (next)
+                          (let ((tail (read-expr)))
+                            (next)
+                            (return (rebuild-dotted (nreverse items) tail))))
+                         (t (push (read-expr) items)))))))
+      (let ((forms '()))
+        (loop while tokens do (push (read-expr) forms))
+        (nreverse forms)))))
+
+(defun rebuild-dotted (items tail)
+  (if (null items) tail (cons (car items) (rebuild-dotted (cdr items) tail))))
+
+;;; ------------------------------------------------------------------
+;;; Environments: a chain of hash-table frames.
+;;; ------------------------------------------------------------------
+
+(defstruct env (table (make-hash-table :test 'eq)) parent)
+
+(defun env-lookup (env sym)
+  (loop for e = env then (env-parent e) while e do
+    (multiple-value-bind (v found) (gethash sym (env-table e))
+      (when found (return-from env-lookup v))))
+  (error "unbound variable: ~a" (symbol-name sym)))
+
+(defun env-define (env sym val) (setf (gethash sym (env-table env)) val))
+
+(defun env-assign (env sym val)
+  (loop for e = env then (env-parent e) while e do
+    (multiple-value-bind (v found) (gethash sym (env-table e))
+      (declare (ignore v))
+      (when found (return-from env-assign (setf (gethash sym (env-table e)) val)))))
+  (error "cannot set! unbound variable: ~a" (symbol-name sym)))
+
+(defstruct closure params rest body env)
+
+(defun truthy (v) (not (or (eq v :false) (null v))))
+(defun bool (x) (if x :true :false))
+
+;;; ------------------------------------------------------------------
+;;; Evaluator.  EVAL-FORM loops on tail positions, so (fn (n) (if ... (f ...)))
+;;; recursion in tail position does not grow the CL stack.
+;;; ------------------------------------------------------------------
+
+(defun special-p (head name) (and (symbolp head) (string= (symbol-name head) name)))
+
+(defun eval-form (x env)
+  (loop
+    (cond
+      ((symbolp x)
+       (return (if (or (eq x :true) (eq x :false) (null x)) x (env-lookup env x))))
+      ((atom x) (return x))
+      (t
+       (let ((head (car x)))
+         (cond
+           ((special-p head "quote") (return (second x)))
+           ((special-p head "if")
+            (setf x (if (truthy (eval-form (second x) env)) (third x) (fourth x))))
+           ((special-p head "cond")
+            (let ((chosen nil))
+              (dolist (clause (cdr x))
+                (when (or (special-p (car clause) "else")
+                          (truthy (eval-form (car clause) env)))
+                  (setf chosen (cons 'found (cadr clause)))
+                  (return)))
+              (if chosen (setf x (cdr chosen)) (return nil))))
+           ((special-p head "def")
+            (return (env-define env (second x) (eval-form (third x) env))))
+           ((special-p head "set!")
+            (return (env-assign env (second x) (eval-form (third x) env))))
+           ((special-p head "fn")
+            (return (make-lambda (second x) (cddr x) env)))
+           ((special-p head "do")
+            (loop for rest on (cdr x)
+                  do (if (cdr rest) (eval-form (car rest) env) (setf x (car rest))))
+            (when (null (cdr x)) (return nil)))
+           ((special-p head "let")
+            (let ((new (make-env :parent env)))
+              (dolist (b (second x)) (env-define new (first b) (eval-form (second b) env)))
+              (loop for rest on (cddr x)
+                    do (if (cdr rest) (eval-form (car rest) new) (setf x (car rest))))
+              (setf env new)))
+           ((special-p head "and")
+            (let ((v :true))
+              (dolist (e (cdr x) (return v))
+                (setf v (eval-form e env))
+                (unless (truthy v) (return v)))))
+           ((special-p head "or")
+            (let ((v :false))
+              (dolist (e (cdr x) (return v))
+                (setf v (eval-form e env))
+                (when (truthy v) (return v)))))
+           ((special-p head "while")
+            (loop while (truthy (eval-form (second x) env))
+                  do (dolist (e (cddr x)) (eval-form e env)))
+            (return nil))
+           (t
+            (let ((f (eval-form head env))
+                  (args (mapcar (lambda (a) (eval-form a env)) (cdr x))))
+              (cond
+                ((functionp f) (return (apply f args)))
+                ((closure-p f)
+                 (let ((new (bind-args f args)))
+                   (loop for rest on (closure-body f)
+                         do (if (cdr rest) (eval-form (car rest) new) (setf x (car rest))))
+                   (setf env new)))
+                (t (error "not a function: ~a" f)))))))))))
+
+(defun make-lambda (params body env)
+  (let ((fixed '()) (rest nil))
+    (loop for p = params then (cdr p)
+          do (cond ((null p) (return))
+                   ((symbolp p) (setf rest p) (return))
+                   (t (push (car p) fixed))))
+    (make-closure :params (nreverse fixed) :rest rest :body body :env env)))
+
+(defun bind-args (f args)
+  (let ((new (make-env :parent (closure-env f)))
+        (params (closure-params f)))
+    (when (if (closure-rest f) (< (length args) (length params))
+              (/= (length args) (length params)))
+      (error "wrong number of arguments: expected ~a, got ~a" (length params) (length args)))
+    (loop for p in params for a in args do (env-define new p a))
+    (when (closure-rest f) (env-define new (closure-rest f) (nthcdr (length params) args)))
+    new))
+
+;;; ------------------------------------------------------------------
+;;; Global environment with builtins.
+;;; ------------------------------------------------------------------
+
+(defun make-global ()
+  (let ((g (make-env)))
+    (flet ((defb (name fn) (env-define g (tsym name) fn)))
+      (defb "+" #'+) (defb "-" #'-) (defb "*" #'*)
+      (defb "/" (lambda (a b) (when (zerop b) (error "division by zero")) (floor a b)))
+      (defb "mod" #'mod)
+      (defb "=" (lambda (a b) (bool (equal a b))))
+      (defb "<" (lambda (a b) (bool (< a b))))
+      (defb ">" (lambda (a b) (bool (> a b))))
+      (defb "not" (lambda (a) (bool (not (truthy a)))))
+      (defb "cons" #'cons) (defb "car" #'car) (defb "cdr" #'cdr)
+      (defb "list" #'list)
+      (defb "null?" (lambda (a) (bool (null a))))
+      (defb "length" #'length)
+      (defb "concat" (lambda (&rest s) (apply #'concatenate 'string s)))
+      (defb "str" (lambda (v) (princ-to-string v)))
+      (defb "apply" (lambda (f args)
+                      (if (functionp f) (apply f args)
+                          (eval-form (cons f (mapcar (lambda (a) (list (tsym "quote") a)) args))
+                                     g)))))
+    g))
+
+(defun run (text &optional (env (make-global)))
+  "Evaluate every form in TEXT; return the value of the last."
+  (let ((result nil))
+    (dolist (form (read-forms text) result)
+      (setf result (eval-form form env)))))
+
+;;; ------------------------------------------------------------------
+;;; Test suite: (test-case "name" "source" expected) with expected compared
+;;; by EQUAL, or (:error) meaning any error signalled.
+;;; ------------------------------------------------------------------
+
+(defvar *pass* 0)
+(defvar *fail* 0)
+
+(defun check (name source expected)
+  (let ((got (handler-case (run source)
+               (error (e) (declare (ignorable e)) :error))))
+    (if (if (eq expected :error) (eq got :error) (equal got expected))
+        (incf *pass*)
+        (progn (incf *fail*)
+               (format t "FAIL ~a: expected ~s, got ~s~%" name expected got)))))
+
+(defun run-tests ()
+  (setf *pass* 0 *fail* 0)
+  (check "arith" "(+ 1 (* 2 3))" 7)
+  (check "if-true" "(if (< 1 2) 10 20)" 10)
+  (check "string" "(concat \"tide\" \"pool\")" "tidepool")
+  (check "def" "(def x 4) (* x x)" 16)
+  (check "closure" "(def make (fn (n) (fn (m) (+ n m)))) ((make 3) 4)" 7)
+  (check "let" "(let ((a 2) (b 5)) (* a b))" 10)
+  (check "recursion"
+         "(def fact (fn (n) (if (< n 2) 1 (* n (fact (- n 1)))))) (fact 10)"
+         3628800)
+  (check "tail-call"
+         "(def loop (fn (n acc) (if (= n 0) acc (loop (- n 1) (+ acc 1))))) (loop 100000 0)"
+         100000)
+  (check "set!" "(def c 0) (set! c (+ c 1)) (set! c (+ c 1)) c" 2)
+  (check "while" "(def i 0) (def s 0) (while (< i 5) (set! s (+ s i)) (set! i (+ i 1))) s" 10)
+  (check "cond" "(def f (fn (n) (cond ((< n 0) 1) ((= n 0) 2) (else 3)))) (list (f -1) (f 0) (f 9))"
+         '(1 2 3))
+  (check "variadic" "((fn (a . rest) (length rest)) 1 2 3 4)" 3)
+  (check "quote" "'(1 2 3)" '(1 2 3))
+  (check "and-or" "(list (and 1 2) (or #f 7) (and #f 9))" (list 2 7 :false))
+  (check "map"
+         "(def map (fn (f l) (if (null? l) nil (cons (f (car l)) (map f (cdr l))))))
+          (map (fn (x) (* x x)) '(1 2 3 4))"
+         '(1 4 9 16))
+  (check "unbound" "undefined-name" :error)
+  (check "arity" "((fn (a b) a) 1)" :error)
+  (check "div-zero" "(/ 1 0)" :error)
+  (format t "~d passed, ~d failed~%" *pass* *fail*)
+  (zerop *fail*))
+
+(unless (run-tests) (sb-ext:exit :code 1))

@@ -1,0 +1,211 @@
+# Makefile for "pennywhistle", a small static site generator and its asset pipeline.
+#
+# Targets of interest:
+#   make            build the site into $(OUT)
+#   make serve      build, then serve $(OUT) on localhost for preview
+#   make check      lint markdown, validate links, run the unit tests
+#   make dist       produce a reproducible release tarball
+#   make clean      remove generated files
+#   make help       list documented targets
+#
+# Conventions: every user-facing target has a "## description" comment on the
+# same line, which the help target extracts with awk.
+
+SHELL        := /usr/bin/env bash
+.SHELLFLAGS  := -eu -o pipefail -c
+.DEFAULT_GOAL := all
+.DELETE_ON_ERROR:
+MAKEFLAGS    += --warn-undefined-variables --no-builtin-rules
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+NAME      := pennywhistle
+VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)
+SRC       := content
+TEMPLATES := templates
+ASSETS    := assets
+OUT       := public
+BUILD     := .build
+PORT      ?= 8137
+
+PYTHON    ?= python3
+SASS      ?= sass
+SVGO      ?= svgo
+MINIFY    ?= minify
+PANDOC    ?= pandoc
+
+# Source discovery. find is used so that deeply nested pages are picked up
+# without maintaining a list by hand.
+MD_FILES   := $(shell find $(SRC) -type f -name '*.md' | sort)
+HTML_FILES := $(patsubst $(SRC)/%.md,$(OUT)/%.html,$(MD_FILES))
+SCSS_FILES := $(shell find $(ASSETS)/styles -type f -name '*.scss' 2>/dev/null)
+SVG_FILES  := $(shell find $(ASSETS)/img -type f -name '*.svg' 2>/dev/null)
+PNG_FILES  := $(shell find $(ASSETS)/img -type f -name '*.png' 2>/dev/null)
+SVG_OUT    := $(patsubst $(ASSETS)/%,$(OUT)/%,$(SVG_FILES))
+PNG_OUT    := $(patsubst $(ASSETS)/%,$(OUT)/%,$(PNG_FILES))
+
+CSS_OUT    := $(OUT)/css/site.css
+SITEMAP    := $(OUT)/sitemap.xml
+FEED       := $(OUT)/feed.xml
+INDEXJSON  := $(OUT)/search-index.json
+
+# Pandoc flags kept in one place so templates and filters stay consistent.
+PANDOC_FLAGS := --from=markdown+smart+yaml_metadata_block \
+                --to=html5 \
+                --standalone \
+                --template=$(TEMPLATES)/page.html \
+                --lua-filter=tools/callouts.lua \
+                --metadata=build:$(VERSION) \
+                --toc-depth=3
+
+# Colors for messages, but only when stdout is a terminal.
+ifneq ($(shell test -t 1 && echo tty),)
+  C_OK    := \033[32m
+  C_INFO  := \033[36m
+  C_RESET := \033[0m
+else
+  C_OK    :=
+  C_INFO  :=
+  C_RESET :=
+endif
+
+say = @printf '$(C_INFO)%-9s$(C_RESET) %s\n' '$(1)' '$(2)'
+
+# ---------------------------------------------------------------------------
+# Top-level targets
+# ---------------------------------------------------------------------------
+.PHONY: all
+all: html assets sitemap feed search ## build the complete site
+
+.PHONY: html
+html: $(HTML_FILES)
+
+.PHONY: assets
+assets: $(CSS_OUT) $(SVG_OUT) $(PNG_OUT)
+
+.PHONY: sitemap
+sitemap: $(SITEMAP)
+
+.PHONY: feed
+feed: $(FEED)
+
+.PHONY: search
+search: $(INDEXJSON)
+
+# ---------------------------------------------------------------------------
+# Pages: one HTML file per markdown file. The order-only prerequisite on the
+# output directory avoids rebuilding every page when a directory's mtime moves.
+# ---------------------------------------------------------------------------
+$(OUT)/%.html: $(SRC)/%.md $(TEMPLATES)/page.html tools/callouts.lua | $(OUT)
+	$(call say,PANDOC,$<)
+	@mkdir -p $(@D)
+	@$(PANDOC) $(PANDOC_FLAGS) --output=$@ $<
+
+# ---------------------------------------------------------------------------
+# Styles. A single entry point imports partials, so depend on all of them.
+# ---------------------------------------------------------------------------
+$(CSS_OUT): $(SCSS_FILES) | $(OUT)
+	$(call say,SASS,$@)
+	@mkdir -p $(@D)
+	@$(SASS) --style=compressed --no-source-map $(ASSETS)/styles/site.scss $@
+
+# Static pattern rules for images keep the destination tree mirrored.
+$(SVG_OUT): $(OUT)/%: $(ASSETS)/% | $(OUT)
+	$(call say,SVGO,$<)
+	@mkdir -p $(@D)
+	@$(SVGO) --quiet --input $< --output $@
+
+$(PNG_OUT): $(OUT)/%: $(ASSETS)/% | $(OUT)
+	$(call say,COPY,$<)
+	@mkdir -p $(@D)
+	@cp $< $@
+
+# ---------------------------------------------------------------------------
+# Generated indexes
+# ---------------------------------------------------------------------------
+$(SITEMAP): $(HTML_FILES) tools/sitemap.py
+	$(call say,SITEMAP,$@)
+	@$(PYTHON) tools/sitemap.py --root $(OUT) --base https://pennywhistle.example/ > $@
+
+$(FEED): $(MD_FILES) tools/feed.py
+	$(call say,FEED,$@)
+	@$(PYTHON) tools/feed.py --content $(SRC) --limit 20 > $@
+
+$(INDEXJSON): $(MD_FILES) tools/searchindex.py
+	$(call say,INDEX,$@)
+	@$(PYTHON) tools/searchindex.py $(MD_FILES) | $(MINIFY) --type json > $@
+
+$(OUT) $(BUILD):
+	@mkdir -p $@
+
+# ---------------------------------------------------------------------------
+# Quality gates
+# ---------------------------------------------------------------------------
+.PHONY: check
+check: lint links test ## lint, validate links, and run the tests
+
+.PHONY: lint
+lint: ## lint every markdown file for style
+	$(call say,LINT,$(words $(MD_FILES)) files)
+	@$(PYTHON) tools/mdlint.py --max-line 100 --require-title $(MD_FILES)
+
+.PHONY: links
+links: all ## verify that internal links resolve
+	$(call say,LINKS,$(OUT))
+	@$(PYTHON) tools/linkcheck.py --root $(OUT) --fail-on-missing
+
+.PHONY: test
+test: | $(BUILD) ## run unit tests for the tools
+	$(call say,TEST,tools/)
+	@$(PYTHON) -m unittest discover -s tools/tests -t . -v 2> $(BUILD)/test.log \
+	  || { cat $(BUILD)/test.log; exit 1; }
+	@tail -n 3 $(BUILD)/test.log
+
+# ---------------------------------------------------------------------------
+# Preview and release
+# ---------------------------------------------------------------------------
+.PHONY: serve
+serve: all ## build, then preview on http://localhost:$(PORT)
+	@echo "serving $(OUT) at http://localhost:$(PORT) (Ctrl-C to stop)"
+	@$(PYTHON) -m http.server --directory $(OUT) --bind 127.0.0.1 $(PORT)
+
+DIST := $(BUILD)/$(NAME)-$(VERSION).tar.gz
+
+.PHONY: dist
+dist: $(DIST) ## create a reproducible release tarball
+
+# Sorting names, fixing owner and mtime, and gzip -n make the archive
+# byte-identical no matter who builds it or when.
+$(DIST): all | $(BUILD)
+	$(call say,TAR,$@)
+	@tar --sort=name --owner=0 --group=0 --numeric-owner \
+	     --mtime='2026-01-01 00:00:00Z' \
+	     -cf - -C $(OUT) . | gzip -n -9 > $@
+	@sha256sum $@ | tee $@.sha256
+
+.PHONY: clean
+clean: ## remove generated files
+	$(call say,CLEAN,$(OUT) $(BUILD))
+	@rm -rf $(OUT) $(BUILD)
+
+.PHONY: help
+help: ## list documented targets
+	@awk 'BEGIN { FS = ":.*## " } \
+	      /^[a-zA-Z_-]+:.*## / { printf "  $(C_OK)%-10s$(C_RESET) %s\n", $$1, $$2 }' \
+	      $(MAKEFILE_LIST) | sort
+
+# Print any variable: make print-VERSION
+print-%:
+	@echo '$*=$($*)'
+
+# ---------------------------------------------------------------------------
+# Dependency sanity check, run once per make invocation when building.
+# ---------------------------------------------------------------------------
+REQUIRED_TOOLS := $(PANDOC) $(SASS) $(SVGO) $(MINIFY) $(PYTHON)
+MISSING := $(strip $(foreach t,$(REQUIRED_TOOLS),$(if $(shell command -v $(t) 2>/dev/null),,$(t))))
+ifneq ($(MISSING),)
+  ifeq ($(filter help clean print-%,$(MAKECMDGOALS)),)
+    $(error missing required tools: $(MISSING))
+  endif
+endif

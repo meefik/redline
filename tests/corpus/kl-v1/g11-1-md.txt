@@ -1,0 +1,383 @@
+# Pantry API v3 Reference
+
+Pantry is a hosted inventory-and-expiry service for small kitchens, shops and community fridges. This document covers version 3 of the HTTP API. Version 2 stays online until 30 June; the [migration notes](#migrating-from-v2) at the bottom list every behavioural change.
+
+Base URL: `https://api.pantry-ledger.example/v3`
+
+All bodies are UTF-8 JSON. All timestamps are RFC 3339 in UTC, with a `Z` suffix and no fractional seconds unless stated. Quantities are integers in the smallest sensible unit of the item (grams, millilitres, pieces), never floats.
+
+## Contents
+
+1. [Authentication](#authentication)
+2. [Conventions](#conventions)
+3. [Items](#items)
+4. [Batches](#batches)
+5. [Expiry alerts](#expiry-alerts)
+6. [Webhooks](#webhooks)
+7. [Errors](#errors)
+8. [Rate limits](#rate-limits)
+9. [Migrating from v2](#migrating-from-v2)
+
+## Authentication
+
+Every request carries a bearer token in the `Authorization` header. Tokens come in two flavours, and which you hold decides what you can do.
+
+| Prefix  | Kind        | Lifetime       | Scopes it may hold                     |
+|---------|-------------|----------------|----------------------------------------|
+| `pk_`   | Kitchen key | until revoked  | `items:read`, `items:write`, `batches:*` |
+| `sk_`   | Service key | 90 days        | everything in `pk_`, plus `webhooks:*`, `alerts:*` |
+| `tmp_`  | Shelf token | 15 minutes     | `items:read` only                      |
+
+Shelf tokens exist so that a tablet bolted to a fridge door can read a stock list without storing anything worth stealing. Mint one with a service key:
+
+```bash
+curl -X POST https://api.pantry-ledger.example/v3/tokens/shelf \
+  -H "Authorization: Bearer sk_live_4fT9wQ2mLx" \
+  -H "Content-Type: application/json" \
+  -d '{"kitchen_id": "kit_7Hq2n", "ttl_seconds": 900}'
+```
+
+A service key that has not been used for 30 days is *suspended*, not deleted. Suspended keys return `401` with the code `key_dormant`; reactivate them from the dashboard under **Settings > Keys > Wake up**.
+
+> Keys are scoped to a single kitchen unless created with `"cross_kitchen": true`. A cross-kitchen key cannot hold `webhooks:*`.
+
+## Conventions
+
+### Identifiers
+
+Identifiers are opaque strings with a short type prefix: `kit_` for kitchens, `itm_` for items, `bat_` for batches, `alt_` for alerts, `whk_` for webhooks. Do not parse them. We have changed their internal structure twice and will again.
+
+### Pagination
+
+List endpoints return at most `limit` objects (default 25, maximum 200) plus a `next` cursor.
+
+* Pass the cursor back as `?after=<cursor>`.
+* A missing `next` means the end of the list.
+* Cursors expire after 10 minutes and are bound to the key that received them.
+
+### Idempotency
+
+Any `POST` accepts an `Idempotency-Key` header, up to 64 characters. A repeat of the same key within 24 hours returns the original response with the extra header `Idempotent-Replay: true`. Reusing a key with a different body is a `422` with code `idempotency_mismatch`.
+
+### Field masks
+
+Pass `?fields=id,name,on_hand` to receive only those fields. Nested paths use dots: `?fields=id,batches.expires_on`.
+
+## Items
+
+An item is a *kind* of thing you keep: "rolled oats", "oat drink, unsweetened", "preserved lemons". It has no expiry of its own; that lives on batches.
+
+### Create an item
+
+`POST /items`
+
+| Field         | Type    | Required | Notes                                              |
+|---------------|---------|----------|----------------------------------------------------|
+| `kitchen_id`  | string  | yes      | Must match the key's kitchen unless cross-kitchen. |
+| `name`        | string  | yes      | 1 to 80 characters. Case is preserved.             |
+| `unit`        | string  | yes      | One of `g`, `ml`, `pc`.                            |
+| `par_level`   | integer | no       | Alert when `on_hand` falls below this. Default `0`. |
+| `tags`        | array   | no       | Up to 12 strings, each 1 to 24 characters.         |
+| `barcode`     | string  | no       | EAN-8, EAN-13 or UPC-A, digits only.               |
+
+Request:
+
+```bash
+curl -X POST https://api.pantry-ledger.example/v3/items \
+  -H "Authorization: Bearer pk_live_a81Zk0pQ" \
+  -H "Idempotency-Key: seed-oats-001" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kitchen_id": "kit_7Hq2n",
+    "name": "Rolled oats",
+    "unit": "g",
+    "par_level": 1500,
+    "tags": ["breakfast", "dry"],
+    "barcode": "5012345678900"
+  }'
+```
+
+Response `201 Created`:
+
+```json
+{
+  "id": "itm_Bx3u9",
+  "kitchen_id": "kit_7Hq2n",
+  "name": "Rolled oats",
+  "unit": "g",
+  "par_level": 1500,
+  "on_hand": 0,
+  "tags": ["breakfast", "dry"],
+  "barcode": "5012345678900",
+  "created_at": "2026-03-04T08:12:40Z",
+  "updated_at": "2026-03-04T08:12:40Z"
+}
+```
+
+Creating a second item with the same `barcode` in the same kitchen returns `409` with code `barcode_taken` and the id of the existing item in `error.detail.existing_id`.
+
+### Retrieve an item
+
+`GET /items/{id}`
+
+Add `?include=batches` to embed the item's open batches, ordered by `expires_on` ascending. Batches that are empty are omitted unless you also pass `include_empty=true`.
+
+```bash
+curl -s "https://api.pantry-ledger.example/v3/items/itm_Bx3u9?include=batches" \
+  -H "Authorization: Bearer pk_live_a81Zk0pQ"
+```
+
+```json
+{
+  "id": "itm_Bx3u9",
+  "name": "Rolled oats",
+  "unit": "g",
+  "on_hand": 2350,
+  "par_level": 1500,
+  "batches": [
+    {
+      "id": "bat_Qm81c",
+      "remaining": 850,
+      "expires_on": "2026-05-19"
+    },
+    {
+      "id": "bat_Qn02d",
+      "remaining": 1500,
+      "expires_on": "2026-11-02"
+    }
+  ]
+}
+```
+
+### List items
+
+`GET /items`
+
+| Query         | Meaning                                                                 |
+|---------------|-------------------------------------------------------------------------|
+| `kitchen_id`  | Required for cross-kitchen keys, ignored otherwise.                     |
+| `tag`         | Repeatable. Multiple tags are combined with AND.                        |
+| `below_par`   | `true` returns only items where `on_hand < par_level`.                  |
+| `q`           | Prefix search on name. Case-insensitive, accent-insensitive.            |
+| `sort`        | `name` (default), `-on_hand`, `on_hand`, `updated_at`.                  |
+
+The `q` parameter matches on word starts, so `q=oat` finds "Rolled oats" and "Oat drink" but not "Boat snacks".
+
+### Update an item
+
+`PATCH /items/{id}` accepts any of `name`, `par_level`, `tags`, `barcode`. The `unit` is immutable once a batch exists. Attempting to change it returns `409` with code `unit_locked`.
+
+Setting `tags` replaces the whole array. There is no merge. If you want to append, read first.
+
+### Delete an item
+
+`DELETE /items/{id}` returns `204`. Items with batches that still hold stock return `409` with code `item_not_empty`; pass `?force=true` to discard them, which writes a `discard` movement for each remaining batch with the reason `item_deleted`.
+
+## Batches
+
+A batch is one delivery of an item with a single expiry date. When you consume stock, the service takes from the earliest-expiring batch first. That rule is not configurable, and several customers have asked about it; we will not make it so until someone shows us a kitchen where it is the wrong behaviour.
+
+### Receive a batch
+
+`POST /items/{id}/batches`
+
+```json
+{
+  "quantity": 2000,
+  "expires_on": "2026-08-30",
+  "cost_minor": 389,
+  "currency": "GBP",
+  "supplier": "Ainsley & Daughters",
+  "note": "Pallet 4, left side"
+}
+```
+
+| Field         | Type    | Required | Notes                                                     |
+|---------------|---------|----------|-----------------------------------------------------------|
+| `quantity`    | integer | yes      | Positive. In the item's unit.                             |
+| `expires_on`  | string  | no       | `YYYY-MM-DD`. Omit for non-perishables.                   |
+| `cost_minor`  | integer | no       | Total cost for the batch in minor units (pence, cents).   |
+| `currency`    | string  | with cost | ISO 4217 alphabetic code.                                |
+| `supplier`    | string  | no       | Free text, up to 120 characters.                          |
+| `note`        | string  | no       | Free text, up to 500 characters.                          |
+
+A batch whose `expires_on` is in the past is accepted, flagged `"stale": true`, and generates an immediate alert. This is deliberate: kitchens do receive expired goods and need a record of it.
+
+### Consume stock
+
+`POST /items/{id}/consume`
+
+```bash
+curl -X POST https://api.pantry-ledger.example/v3/items/itm_Bx3u9/consume \
+  -H "Authorization: Bearer pk_live_a81Zk0pQ" \
+  -H "Idempotency-Key: svc-2026-03-04-lunch-12" \
+  -H "Content-Type: application/json" \
+  -d '{"quantity": 1100, "reason": "service"}'
+```
+
+Response `200 OK`:
+
+```json
+{
+  "item_id": "itm_Bx3u9",
+  "consumed": 1100,
+  "on_hand": 1250,
+  "draws": [
+    {"batch_id": "bat_Qm81c", "quantity": 850, "emptied": true},
+    {"batch_id": "bat_Qn02d", "quantity": 250, "emptied": false}
+  ]
+}
+```
+
+The `reason` field is one of `service`, `staff`, `waste`, `donation`, `other`. Anything else is a `422`. Reasons feed the waste report and nothing else; they do not change how stock is drawn.
+
+If the request asks for more than is on hand, the call fails with `409` and code `insufficient_stock`, and *nothing is consumed*. The error includes `detail.short_by`, the number of units you were missing. If you would rather draw what exists and accept the shortfall, send `"allow_partial": true`.
+
+### Transfer between kitchens
+
+`POST /items/{id}/transfer` moves stock to a named item in another kitchen. Both kitchens must belong to the same organisation, and the key must be cross-kitchen.
+
+## Expiry alerts
+
+Alerts are generated daily at 04:00 in the kitchen's configured time zone. An alert is created for each batch that falls into a window.
+
+| Window    | `kind`           | Default | Description                                  |
+|-----------|------------------|---------|----------------------------------------------|
+| 7 days    | `expiring_soon`  | on      | Batch expires within 7 days.                 |
+| 2 days    | `expiring_now`   | on      | Batch expires within 48 hours.               |
+| 0 days    | `expired`        | on      | Batch passed its date and still holds stock. |
+| par level | `below_par`      | off     | Item fell below `par_level`.                 |
+
+Window lengths are configurable per kitchen:
+
+```bash
+curl -X PUT https://api.pantry-ledger.example/v3/kitchens/kit_7Hq2n/alert-settings \
+  -H "Authorization: Bearer sk_live_4fT9wQ2mLx" \
+  -H "Content-Type: application/json" \
+  -d '{"expiring_soon_days": 10, "expiring_now_days": 3, "below_par": true}'
+```
+
+Acknowledging an alert silences repeat notifications for that batch and window:
+
+`POST /alerts/{id}/ack`
+
+* Acknowledgement is per window. Acknowledging `expiring_soon` does not silence `expiring_now` later.
+* An alert acknowledged by one key is acknowledged for all.
+* There is no un-acknowledge. Edit the batch if you need to re-arm it.
+
+## Webhooks
+
+Register an endpoint with `POST /webhooks`:
+
+```json
+{
+  "url": "https://example.org/hooks/pantry",
+  "events": ["alert.created", "batch.emptied", "item.below_par"],
+  "secret_hint": "rotate-quarterly"
+}
+```
+
+The response contains the signing secret exactly once, in the field `secret`. Store it.
+
+Every delivery has these headers:
+
+* `Pantry-Event`, the event name.
+* `Pantry-Delivery`, a unique id; use it to deduplicate.
+* `Pantry-Signature`, formatted `t=<unix>,v1=<hex>`.
+
+To verify, compute HMAC-SHA256 over the string `<t>.<raw body>` using the secret, and compare it with `v1` in constant time. Reject any delivery where `t` is more than 300 seconds from your clock.
+
+Deliveries are retried on any non-2xx response with delays of 10 seconds, 2 minutes, 15 minutes, 1 hour and 6 hours. After the final failure the webhook is marked `degraded`, and after 20 consecutive degraded days it is disabled.
+
+Sample payload for `batch.emptied`:
+
+```json
+{
+  "event": "batch.emptied",
+  "delivery": "dlv_91Zc2",
+  "created_at": "2026-03-04T12:44:03Z",
+  "data": {
+    "batch_id": "bat_Qm81c",
+    "item_id": "itm_Bx3u9",
+    "emptied_by": "pk_live_a81Z…",
+    "had_expired": false
+  }
+}
+```
+
+## Errors
+
+Every error uses the same envelope:
+
+```json
+{
+  "error": {
+    "code": "insufficient_stock",
+    "message": "Requested 1100 g but only 850 g on hand.",
+    "detail": {"short_by": 250},
+    "request_id": "req_6p3Hx0"
+  }
+}
+```
+
+Quote the `request_id` when you contact support. We can find any request from the last 14 days with it.
+
+| HTTP | `code`                  | Meaning                                                      |
+|------|-------------------------|--------------------------------------------------------------|
+| 400  | `malformed_json`        | Body is not valid JSON.                                      |
+| 400  | `bad_cursor`            | Pagination cursor expired or belongs to another key.         |
+| 401  | `missing_token`         | No `Authorization` header.                                   |
+| 401  | `key_dormant`           | Service key suspended after 30 idle days.                    |
+| 403  | `scope_missing`         | Token lacks the scope for this call; `detail.needed` lists it. |
+| 404  | `not_found`             | No such object, or not visible to this key.                  |
+| 409  | `barcode_taken`         | Another item in the kitchen uses this barcode.               |
+| 409  | `unit_locked`           | Unit cannot change once batches exist.                       |
+| 409  | `item_not_empty`        | Delete refused without `force`.                              |
+| 409  | `insufficient_stock`    | Consumption exceeds `on_hand`.                               |
+| 422  | `validation_failed`     | One or more fields invalid; see `detail.fields`.             |
+| 422  | `idempotency_mismatch`  | Key reused with a different body.                            |
+| 429  | `rate_limited`          | See [Rate limits](#rate-limits).                             |
+| 503  | `maintenance`           | Planned window; `Retry-After` gives seconds.                 |
+
+A `validation_failed` error lists every bad field, not only the first:
+
+```json
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "2 fields are invalid.",
+    "detail": {
+      "fields": {
+        "quantity": "must be a positive integer",
+        "expires_on": "not a calendar date: 2026-02-30"
+      }
+    },
+    "request_id": "req_6p3Hy1"
+  }
+}
+```
+
+## Rate limits
+
+Limits are per key, on a sliding window of 60 seconds.
+
+| Key kind | Reads / min | Writes / min | Burst |
+|----------|-------------|--------------|-------|
+| `pk_`    | 300         | 60           | 20    |
+| `sk_`    | 1,200       | 240          | 60    |
+| `tmp_`   | 60          | 0            | 10    |
+
+Every response carries `RateLimit-Remaining` and `RateLimit-Reset` (seconds). On `429`, wait at least `Retry-After` seconds. A client that ignores it and keeps hammering will find its window doubling for the next ten minutes.
+
+Batch consumption has a separate ceiling of 5 calls per second per item. A scanner that fires on every beep can hit it, and the fix is to coalesce quantities client-side.
+
+## Migrating from v2
+
+* **Quantities are integers now.** v2 accepted `"quantity": 1.5` and stored 1.5 kg. In v3 send `1500` and a `g` unit. Items migrated from v2 were converted using their original unit; check any whose unit was `"kg"` and `par_level` was fractional.
+* **`/stock` is gone.** Use `GET /items?include=batches`. The old `/stock/low` route is `GET /items?below_par=true`.
+* **Alerts no longer auto-acknowledge on read.** In v2, fetching an alert marked it seen. In v3 you must `POST /alerts/{id}/ack`.
+* **Error codes are strings.** v2 returned integer codes such as `4012`. A mapping table is in the [v2 appendix](https://docs.pantry-ledger.example/v2-codes).
+* **Webhook signatures changed algorithm.** v2 used a bare HMAC of the body. v3 signs `<t>.<body>` to prevent replay.
+* **Expiry is date-only.** v2 stored a time of day nobody could explain. v3 drops it; a batch expires at the *end* of `expires_on` in the kitchen's time zone.
+
+If you hit something we have not listed, open an issue in the [community tracker](https://community.pantry-ledger.example/v3-bugs) and include the `request_id`.

@@ -1,0 +1,183 @@
+# Statistical Analysis Plan: HARBOR-2 Trial of Early Rate Control in Postoperative Atrial Fibrillation
+
+**Document version:** 3.2 (frozen 17 March 2026, before unblinding)
+**Sponsor protocol:** HB2-PROT-004, amendment 2
+**Statistician of record:** Dr. Wilhelmina Oyelaran-Frost
+**Independent reviewer:** Dr. Casimir Dube
+
+## 1. Purpose and scope
+
+This plan specifies, before any unblinded data are examined, how the primary and key secondary endpoints of HARBOR-2 will be analysed. HARBOR-2 randomised 1,248 adults who developed new-onset atrial fibrillation (AF) within 72 hours of cardiac surgery to **early rate control** (diltiazem or metoprolol started within 4 hours of AF onset) or **usual care** (observation for 24 hours, then treatment at clinician discretion). The target enrolment, 1,240, was set to give 90% power; see [section 9](#9-sample-size-recap).
+
+Anything not described here is exploratory and will be labelled that way in the report. Deviations from this plan are listed in a dated log in the [appendix](#appendix-a-deviation-log).
+
+## 2. Study design recap
+
+- Randomisation 1:1 in permuted blocks of 4 and 6, stratified by:
+  - site (31 centres, those with fewer than 20 randomised pooled into one stratum "small")
+  - surgery type
+    - isolated coronary bypass
+    - isolated valve
+    - combined or other
+  - baseline left ventricular ejection fraction (<40% vs. at least 40%)
+- Follow-up: day 30 and day 90, with a final contact at day 180 for survival.
+- Blinding: outcome assessors and the endpoint committee are blinded; clinicians and patients are not.
+
+## 3. Analysis populations
+
+| Set | Definition | Expected n | Used for |
+|---|---|---:|---|
+| ITT | All randomised, analysed as randomised | 1,248 | Primary, all secondary |
+| mITT | ITT with at least one ECG recorded after AF onset | 1,229 | Sensitivity |
+| PP | mITT without a major protocol violation (see list in HB2-PROT-004 section 11) | about 1,120 | Sensitivity |
+| Safety | All who received at least one dose of any rate-control agent, analysed as treated | about 1,160 | Adverse events |
+
+## 4. Endpoints
+
+### 4.1 Primary
+
+Time to first sustained return to sinus rhythm, defined as at least 24 continuous hours of sinus rhythm confirmed by telemetry, within 30 days of AF onset. Patients without this event at day 30 are censored at day 30, or at death or withdrawal if earlier. Death is handled as a competing event (see 5.3).
+
+### 4.2 Key secondary (tested in the fixed order below)
+
+1. Length of postoperative hospital stay, in days (log-transformed for analysis).
+2. Number of hypotensive episodes (systolic < 90 mmHg for at least 15 minutes) per patient-day on study drug.
+3. Symptomatic AF recurrence between day 31 and day 90.
+4. Composite of stroke, myocardial infarction, or all-cause death by day 90.
+
+## 5. Primary analysis
+
+### 5.1 Model
+
+The primary estimand is the hazard ratio for the time to return to sinus rhythm, early rate control versus usual care, from a Cox proportional hazards model:
+
+```text
+h(t | x) = h0(t) * exp( b1 * ARM + b2 * LVEF40 + b3 * SURG_VALVE + b4 * SURG_COMB )
+```
+
+where ARM = 1 for early rate control, LVEF40 = 1 if ejection fraction is below 40%, and SURG_VALVE and SURG_COMB are indicators for surgery type (isolated bypass is the reference). The model is stratified by site, so that each site has its own baseline hazard `h0_s(t)`; sites in the "small" stratum share one. The point estimate is `exp(b1)`, and the 95% confidence interval is the Wald interval `exp(b1 +/- 1.96 * se(b1))`, with the Efron method for ties.
+
+The null hypothesis is H0: exp(b1) = 1. The two-sided significance level is 0.05. No interim analysis is planned for efficacy; one for futility is described in section 8.
+
+### 5.2 Proportional hazards check
+
+The assumption will be assessed by scaled Schoenfeld residuals against log time. If the global test has p < 0.05, or visual inspection shows a trend over time, the primary analysis is retained but supplemented by the restricted mean survival time (RMST) difference at 30 days:
+
+```text
+RMST(tau) = integral from 0 to tau of S(t) dt,   tau = 30 days
+delta     = RMST_early(30) - RMST_usual(30)
+SE(delta) = sqrt( Var_early + Var_usual )     (Greenwood-type variance)
+```
+
+### 5.3 Competing risks
+
+Death before return to sinus rhythm is expected in about 2.5% of patients. We will report the cumulative incidence function using the Aalen-Johansen estimator and fit a Fine-Gray model with the same covariates as 5.1 as a sensitivity analysis. The subdistribution hazard ratio will be reported beside the cause-specific one; a difference larger than 0.10 on the log scale will be discussed.
+
+### 5.4 Missing data
+
+Rhythm status is read from continuous telemetry in hospital and from 7-day patch monitors after discharge. If a patient is discharged without a patch monitor (expected: about 6%), rhythm status after discharge is unknown. For the primary analysis, these patients are censored at discharge. For the sensitivity analysis, we will use multiple imputation (m = 50) with a piecewise exponential model for the post-discharge period, and we will combine the estimates using Rubin's rules:
+
+```text
+Qbar = (1/m) * sum(Q_i)
+W    = (1/m) * sum(U_i)
+B    = (1/(m-1)) * sum((Q_i - Qbar)^2)
+T    = W + (1 + 1/m) * B
+```
+
+A tipping-point analysis will vary the assumed 30-day sinus-rhythm probability for the patients without monitors from 0 to 1 in each arm and report the region where the conclusion reverses.
+
+## 6. Secondary analyses
+
+| # | Endpoint | Method | Effect measure | Multiplicity |
+|---|---|---|---|---|
+| 1 | Hospital stay | Linear model on ln(days), adjusted for site and the stratification variables | Ratio of geometric means | Fixed sequence, alpha = 0.05 |
+| 2 | Hypotension rate | Negative binomial with log(patient-days) offset | Rate ratio | Fixed sequence, alpha = 0.05 |
+| 3 | AF recurrence | Logistic regression, Firth correction if fewer than 10 events in a cell | Odds ratio | Fixed sequence, alpha = 0.05 |
+| 4 | Composite | Cox as in 5.1 | Hazard ratio | Fixed sequence, alpha = 0.05 |
+
+Hierarchical testing stops at the first non-significant endpoint. The primary must itself be significant for testing to begin.
+
+### 6.1 Subgroups
+
+Pre-specified subgroups, each tested by an interaction term in the primary model at a 0.10 level, are reported in a forest plot with no adjustment for multiplicity:
+
+- age (under 65, 65 to 74, 75 or older)
+- sex
+- surgery type
+- LVEF category
+- baseline CHA2DS2-VASc score (0 to 2 versus 3 or more)
+- use of beta-blocker before surgery
+
+## 7. Safety
+
+Adverse events are coded to MedDRA version 27.0 and summarised by preferred term, as counts and percentages of patients, and as events per 100 patient-days. The following are of special interest: bradycardia needing pacing, symptomatic hypotension, new heart block, and acute kidney injury (KDIGO stage 2 or higher). Differences are reported with exact (Clopper-Pearson) intervals and are not tested.
+
+## 8. Interim and sample size
+
+One futility look is planned when 60% of the expected events (hence 474 returns to sinus rhythm) have been observed. A conditional power below 15% under the design alternative would lead the independent committee to recommend stopping. This does not alter the final alpha, which stays at 0.05.
+
+### 8.1 Sample size recap
+
+The design assumes that 74% of the usual-care arm will return to sinus rhythm within 30 days, and 81% of the early-rate arm. Under exponential survival this corresponds to a hazard ratio of about 1.25:
+
+```text
+HR = ln(1 - 0.81) / ln(1 - 0.74) = (-1.6607) / (-1.3471) = 1.233
+```
+
+The required number of events for 90% power with two-sided alpha 0.05 is:
+
+```text
+d = 4 * (z_{0.975} + z_{0.90})^2 / (ln HR)^2
+  = 4 * (1.960 + 1.282)^2 / (0.2097)^2
+  = 4 * 10.51 / 0.04397
+  = 956
+```
+
+With an expected event proportion of 77.5% pooled, and a 4% allowance for loss, 1,240 patients are required; 1,248 were randomised.
+
+## 9. Sample size recap
+
+See 8.1.
+
+## 10. Presentation of results
+
+Table shells below are populated only after database lock. The numbers shown in the third table are from the pilot phase (HARBOR-1, 212 patients) and are included to show format and to remind reviewers what we expected. They are **not** HARBOR-2 results.
+
+### 10.1 Shell: baseline characteristics
+
+| Characteristic | Early rate control (n = ) | Usual care (n = ) | Overall (n = ) |
+|---|---|---|---|
+| Age, median (IQR) | | | |
+| Female, n (%) | | | |
+| LVEF below 40%, n (%) | | | |
+| Isolated CABG, n (%) | | | |
+| Cardiopulmonary bypass time, mean (SD), min | | | |
+
+### 10.2 Shell: primary analysis
+
+| Analysis | Events / N (early) | Events / N (usual) | HR (95% CI) | p |
+|---|---|---|---|---|
+| ITT, stratified Cox | | | | |
+| mITT | | | | |
+| Per protocol | | | | |
+| Fine-Gray | | | | |
+| Multiple imputation | | | | |
+
+### 10.3 Pilot data for format only (HARBOR-1)
+
+| Analysis | Events / N (early) | Events / N (usual) | HR (95% CI) | p |
+|---|---|---|---|---|
+| ITT, stratified Cox | 84 / 106 | 71 / 106 | 1.31 (0.95 to 1.80) | 0.098 |
+| RMST difference at 30 d | | | 2.4 days (-0.3 to 5.1) | 0.080 |
+
+## 11. Software
+
+All analyses use R 4.4.2 with the packages `survival` (3.7), `cmprsk`, `mice`, and `MASS`. Random seeds are set once, in `analysis/00_seed.R`, to the value `20260317`. Programs are double-programmed by the independent reviewer; the two outputs must agree to four significant figures, and disagreements are resolved in a dated memo, filed beside the [log](#appendix-a-deviation-log).
+
+## Appendix A: deviation log
+
+| Date | Section | Description | Approved by |
+|---|---|---|---|
+| 2026-02-03 | 3 | Added mITT set after steering committee asked for ECG-based sensitivity analysis | Oyelaran-Frost |
+| 2026-02-19 | 5.4 | Number of imputations raised from 20 to 50 | Dube |
+| 2026-03-10 | 6.1 | Added pre-surgery beta-blocker as a subgroup | Steering committee |

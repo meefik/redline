@@ -1,0 +1,258 @@
+package example.ledgerpoint.reservations;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Collectors;
+
+/**
+ * Service that manages short-lived seat reservations for a ticketing platform.
+ *
+ * <p>A customer holds a seat for a limited time while paying. If payment does
+ * not arrive before the hold expires, the seat returns to the pool. The service
+ * keeps all state in memory and is meant to sit behind a repository adapter in
+ * production; the {@link SeatStore} interface keeps the rules testable.
+ *
+ * <p>Concurrency: every operation on a given event is serialised by a lock
+ * dedicated to that event, so two customers can never hold the same seat, while
+ * different events proceed in parallel.
+ */
+public final class ReservationService {
+
+    /** Possible states of a seat within an event. */
+    public enum SeatState { FREE, HELD, SOLD }
+
+    /** A request to hold a number of specific seats. */
+    public record HoldRequest(String eventId, String customerId, List<String> seatIds) {
+        public HoldRequest {
+            Objects.requireNonNull(eventId, "eventId");
+            Objects.requireNonNull(customerId, "customerId");
+            seatIds = List.copyOf(Objects.requireNonNull(seatIds, "seatIds"));
+            if (seatIds.isEmpty()) {
+                throw new IllegalArgumentException("at least one seat is required");
+            }
+            if (seatIds.stream().distinct().count() != seatIds.size()) {
+                throw new IllegalArgumentException("duplicate seat in request");
+            }
+        }
+    }
+
+    /** A confirmed hold; the token proves ownership when the customer pays. */
+    public record Hold(UUID token, String eventId, String customerId,
+                       List<String> seatIds, Instant expiresAt) {
+        public boolean isExpiredAt(Instant now) {
+            return !now.isBefore(expiresAt);
+        }
+    }
+
+    /** Thrown when one or more requested seats cannot be held. */
+    public static final class SeatUnavailableException extends RuntimeException {
+        private final List<String> conflicting;
+
+        public SeatUnavailableException(List<String> conflicting) {
+            super("seats not available: " + String.join(", ", conflicting));
+            this.conflicting = List.copyOf(conflicting);
+        }
+
+        public List<String> conflicting() {
+            return conflicting;
+        }
+    }
+
+    /** Storage abstraction; the in-memory version is below. */
+    public interface SeatStore {
+        Optional<SeatState> stateOf(String eventId, String seatId);
+        void put(String eventId, String seatId, SeatState state);
+        List<String> seatsOf(String eventId);
+    }
+
+    /** A plain map-backed store, adequate for tests and single-node demos. */
+    public static final class InMemorySeatStore implements SeatStore {
+        private final Map<String, Map<String, SeatState>> events = new ConcurrentHashMap<>();
+
+        public void openEvent(String eventId, List<String> seatIds) {
+            Map<String, SeatState> seats = new ConcurrentHashMap<>();
+            seatIds.forEach(id -> seats.put(id, SeatState.FREE));
+            events.put(eventId, seats);
+        }
+
+        @Override
+        public Optional<SeatState> stateOf(String eventId, String seatId) {
+            return Optional.ofNullable(events.get(eventId)).map(m -> m.get(seatId));
+        }
+
+        @Override
+        public void put(String eventId, String seatId, SeatState state) {
+            Map<String, SeatState> seats = events.get(eventId);
+            if (seats == null || !seats.containsKey(seatId)) {
+                throw new IllegalArgumentException("unknown seat " + eventId + "/" + seatId);
+            }
+            seats.put(seatId, state);
+        }
+
+        @Override
+        public List<String> seatsOf(String eventId) {
+            Map<String, SeatState> seats = events.get(eventId);
+            if (seats == null) return List.of();
+            List<String> ids = new ArrayList<>(seats.keySet());
+            Collections.sort(ids);
+            return ids;
+        }
+    }
+
+    private final SeatStore store;
+    private final Clock clock;
+    private final Duration holdDuration;
+    private final int maxSeatsPerHold;
+    private final Map<UUID, Hold> holds = new ConcurrentHashMap<>();
+    private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+
+    public ReservationService(SeatStore store, Clock clock,
+                              Duration holdDuration, int maxSeatsPerHold) {
+        this.store = Objects.requireNonNull(store);
+        this.clock = Objects.requireNonNull(clock);
+        if (holdDuration.isNegative() || holdDuration.isZero()) {
+            throw new IllegalArgumentException("holdDuration must be positive");
+        }
+        if (maxSeatsPerHold < 1) {
+            throw new IllegalArgumentException("maxSeatsPerHold must be at least 1");
+        }
+        this.holdDuration = holdDuration;
+        this.maxSeatsPerHold = maxSeatsPerHold;
+    }
+
+    /**
+     * Holds the requested seats atomically: either all of them are held or none.
+     *
+     * @throws SeatUnavailableException if any seat is already held or sold
+     */
+    public Hold hold(HoldRequest request) {
+        if (request.seatIds().size() > maxSeatsPerHold) {
+            throw new IllegalArgumentException(
+                "at most " + maxSeatsPerHold + " seats per hold");
+        }
+        ReentrantLock lock = lockFor(request.eventId());
+        lock.lock();
+        try {
+            releaseExpired(request.eventId());
+
+            List<String> conflicts = new ArrayList<>();
+            for (String seat : request.seatIds()) {
+                SeatState state = store.stateOf(request.eventId(), seat)
+                    .orElseThrow(() -> new IllegalArgumentException("unknown seat " + seat));
+                if (state != SeatState.FREE) {
+                    conflicts.add(seat);
+                }
+            }
+            if (!conflicts.isEmpty()) {
+                throw new SeatUnavailableException(conflicts);
+            }
+
+            request.seatIds().forEach(s -> store.put(request.eventId(), s, SeatState.HELD));
+            Hold hold = new Hold(UUID.randomUUID(), request.eventId(), request.customerId(),
+                request.seatIds(), clock.instant().plus(holdDuration));
+            holds.put(hold.token(), hold);
+            return hold;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Turns a live hold into a sale. An expired hold cannot be confirmed even if
+     * nobody else has taken the seats yet: the customer must start again, which
+     * keeps the rule simple to explain.
+     */
+    public boolean confirm(UUID token) {
+        Hold hold = holds.get(token);
+        if (hold == null) return false;
+
+        ReentrantLock lock = lockFor(hold.eventId());
+        lock.lock();
+        try {
+            Hold current = holds.get(token);
+            if (current == null || current.isExpiredAt(clock.instant())) {
+                releaseExpired(hold.eventId());
+                return false;
+            }
+            current.seatIds().forEach(s -> store.put(current.eventId(), s, SeatState.SOLD));
+            holds.remove(token);
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Releases a hold early, for example when the customer abandons checkout. */
+    public boolean cancel(UUID token) {
+        Hold hold = holds.get(token);
+        if (hold == null) return false;
+        ReentrantLock lock = lockFor(hold.eventId());
+        lock.lock();
+        try {
+            Hold removed = holds.remove(token);
+            if (removed == null) return false;
+            removed.seatIds().forEach(s -> store.put(removed.eventId(), s, SeatState.FREE));
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Returns counts of seats in each state, with expired holds counted as free. */
+    public Map<SeatState, Long> availability(String eventId) {
+        ReentrantLock lock = lockFor(eventId);
+        lock.lock();
+        try {
+            releaseExpired(eventId);
+            Map<SeatState, Long> counts = new HashMap<>();
+            for (SeatState s : SeatState.values()) counts.put(s, 0L);
+            for (String seat : store.seatsOf(eventId)) {
+                store.stateOf(eventId, seat).ifPresent(st -> counts.merge(st, 1L, Long::sum));
+            }
+            return counts;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Lists the live holds of a customer, soonest to expire first. */
+    public List<Hold> holdsOf(String customerId) {
+        Instant now = clock.instant();
+        return holds.values().stream()
+            .filter(h -> h.customerId().equals(customerId))
+            .filter(h -> !h.isExpiredAt(now))
+            .sorted(Comparator.comparing(Hold::expiresAt))
+            .collect(Collectors.toList());
+    }
+
+    /** Must be called with the event's lock held. */
+    private void releaseExpired(String eventId) {
+        Instant now = clock.instant();
+        List<UUID> stale = holds.values().stream()
+            .filter(h -> h.eventId().equals(eventId) && h.isExpiredAt(now))
+            .map(Hold::token)
+            .toList();
+        for (UUID token : stale) {
+            Hold h = holds.remove(token);
+            if (h != null) {
+                h.seatIds().forEach(s -> store.put(h.eventId(), s, SeatState.FREE));
+            }
+        }
+    }
+
+    private ReentrantLock lockFor(String eventId) {
+        return locks.computeIfAbsent(eventId, id -> new ReentrantLock());
+    }
+}

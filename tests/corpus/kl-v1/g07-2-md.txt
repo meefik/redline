@@ -1,0 +1,188 @@
+# things i keep forgetting (a wiki page, mostly for me)
+
+*last touched: i don't know. winter. if a command here is wrong it was right on the laptop with the broken hinge.*
+
+Jump to: [ssh](#ssh-and-friends) | [git](#git-regrets) | [disks](#disks-and-things-that-spin) | [media](#media-wrangling) | [the garden bit](#unrelated-the-allotment) | [network voodoo](#network-voodoo) | [todo](#todo-maybe)
+
+---
+
+## ssh and friends
+
+### the "why is it hanging" checklist
+
+1. is it actually the host or is it my wifi (`ping -c3 1.1.1.1` first, *then* blame the host)
+2. `ssh -v host` and look for the line that says `Authenticated` or doesn't
+3. if it hangs *after* auth, it's almost always reverse DNS on the server side. Fix is `UseDNS no` in `sshd_config`. I've done this on:
+   - the little NUC in the hallway (`hallway`)
+   - the VPS in Falkenstein (`falk`)
+   - **not** the work box. don't touch the work box
+4. if it hangs *before* auth -> firewall, or `fail2ban` jailed me. See [fail2ban note](#fail2ban-jailed-me-again)
+
+### config bits worth stealing from myself
+
+```
+Host falk
+    HostName 203.0.113.41      # documentation range, real ip is in the password manager
+    User mara
+    Port 2299
+    IdentityFile ~/.ssh/id_falk_2023
+    ServerAliveInterval 30
+    ServerAliveCountMax 4
+
+Host *.lan
+    User pi
+    StrictHostKeyChecking accept-new   # yes yes i know
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 10m
+```
+
+- `ControlPersist` is the reason second connections are instant. If it ever gets weird: `ssh -O exit host`
+- jump host: `ssh -J bastion target`. In config it's `ProxyJump bastion`. (Not `ProxyCommand`, that's the 2014 way and I have scars)
+- **tunnel to a thing on a remote box's localhost:** `ssh -L 8080:localhost:3000 falk` then browse `localhost:8080`. The *first* port is mine, the second is theirs. I've reversed it ~6 times. mnemonic: "local first, like me"
+
+### fail2ban jailed me again
+
+- `sudo fail2ban-client status sshd` shows banned IPs
+- unban: `sudo fail2ban-client set sshd unbanip 198.51.100.7`
+- *then* go and fix the thing that caused it (usually: a stale key in my agent. `ssh-add -D` and start over. an agent with 7 keys tries all 7 and counts as 7 failed attempts. THIS IS THE ONE)
+  - set `IdentitiesOnly yes` per host so it stops spraying keys
+
+---
+
+## git regrets
+
+| I want to... | I type... | notes |
+|---|---|---|
+| undo last commit, keep the changes | `git reset --soft HEAD~1` | the "oops wrong branch" one |
+| undo last commit, *lose* the changes | `git reset --hard HEAD~1` | think twice, then think once more |
+| find the lost commit | `git reflog` | scroll. it's in there. it's *always* in there for ~90 days |
+| see who wrote this line | `git blame -L 40,60 file` | usually me. usually drunk-me |
+| stash only some files | `git stash push -m "wip thing" path/a path/b` | needs git >= 2.13 |
+| delete merged branches | `git branch --merged main \| grep -v main \| xargs git branch -d` | the `grep -v` matters |
+| rewrite the last commit message | `git commit --amend` | not if pushed. not if pushed. NOT IF PUSHED |
+
+Things I half-remember:
+
+- **`git bisect`**: `git bisect start`, `git bisect bad` (current), `git bisect good <old-sha>`, then it checks stuff out and you say `good` / `bad`. If you have a script: `git bisect run ./test.sh` where exit 0 = good, 1-124 = bad, 125 = skip. I used this once and found a bug from 2019 and I felt like a wizard
+- `git log --oneline --graph --all -30` -> alias it. I have it as `git lg` in `~/.gitconfig`:
+
+```ini
+[alias]
+    lg = log --oneline --graph --decorate --all -30
+    wip = !git add -A && git commit -m "wip" --no-verify
+    undo = reset --soft HEAD~1
+    where = !git rev-parse --abbrev-ref HEAD && git status -sb
+[pull]
+    rebase = true
+[rerere]
+    enabled = true
+```
+
+- `rerere` = "reuse recorded resolution". it remembers how I resolved a conflict and does it again next time. Surprisingly nice. Also surprisingly alarming the first time it does it silently
+- the `wip` alias: **never** use it on a shared branch. (I did. Corvin noticed. Corvin said nothing. Corvin's silence was louder than a commit message)
+
+### the time I broke the repo
+
+- symptom: `fatal: bad object HEAD`
+- cause: the laptop died mid-`git gc` (battery, tiredness)
+- cure (this one was half-remembered and it worked, don't ask):
+  1. `cp -r .git ~/safe-copy-of-git` **first** (!!)
+  2. `find .git/objects -type f -empty -delete`
+  3. `git fsck --full` -> look at the "missing" objects
+  4. `git fetch origin` to re-download what was lost
+  5. if HEAD is broken: `git symbolic-ref HEAD refs/heads/main`, then `git reset`
+- if all else fails: clone fresh, copy the working dir over. I know. I know
+
+---
+
+## disks and things that spin
+
+- "which disk is which": `lsblk -o NAME,SIZE,MODEL,SERIAL,MOUNTPOINT`
+- SMART: `sudo smartctl -a /dev/sdX | less`, jump to `Reallocated_Sector_Ct` and `Current_Pending_Sector`. if pending > 0 and rising, **back up now**, discuss feelings later
+- the 4 TB drive in the shed box (a WD Red, `WD40EFRX`, ~3.1 years old when it started complaining) taught me: "pending sectors" can go to 0 again after a rewrite, and it will lie to you. Don't believe it. Replace it
+- fixing a filesystem: `sudo fsck.ext4 -f /dev/sdX1` (unmounted!!). if it asks 400 questions: `-y` (and accept the risk)
+- *mounting*: `sudo mount -o ro,noload /dev/sdX1 /mnt/rescue`. `noload` skips the journal. useful if the journal is the corrupt part
+- ddrescue, the proper way:
+
+```bash
+sudo ddrescue -f -n /dev/sdX /mnt/big/disk.img /mnt/big/disk.map   # first pass, skip the slow bits
+sudo ddrescue -f -d -r3 /dev/sdX /mnt/big/disk.img /mnt/big/disk.map   # then retry bad areas 3x
+```
+
+- the `.map` file is the thing. never delete it. it lets you stop and restart. it's like a save game
+- `du -sh * | sort -h | tail -20` for "where did my space go". better: `ncdu /`. even better: just go to bed and do it tomorrow
+
+---
+
+## media wrangling
+
+- convert a phone video that won't play on the telly: `ffmpeg -i in.mov -c:v libx264 -crf 22 -preset medium -c:a aac -b:a 160k out.mp4`
+  - `-crf` lower = better quality, bigger file. 18 is "overkill", 23 is default, 28 is "potato"
+- cut without re-encoding: `ffmpeg -ss 00:01:30 -to 00:02:10 -i in.mp4 -c copy clip.mp4`
+  - **-ss before -i** is fast and rough. **-ss after -i** is slow and exact. I don't remember which is which for `-to`. I try both
+- extract audio: `ffmpeg -i in.mp4 -vn -c:a copy out.m4a` (works if it's already AAC)
+- batch rename photos by date: `exiftool '-FileName<DateTimeOriginal' -d '%Y-%m-%d_%H%M%S%%-c.%%e' .`
+  - the `%%-c` adds a counter for duplicates. i didn't know that until I overwrote 40 photos (they were mostly of a wall, I'm fine)
+- shrink a PDF: `gs -sDEVICE=pdfwrite -dPDFSETTINGS=/ebook -o small.pdf big.pdf` (`/screen` = smaller + uglier, `/printer` = bigger + prettier)
+- images, resize to width 1600: `convert in.jpg -resize 1600x -quality 85 out.jpg` (`magick` on newer ImageMagick; `convert` is deprecated but it's in my fingers)
+
+---
+
+## unrelated: the allotment
+
+(why is this on a computer wiki? because it's the only wiki i have)
+
+- plot 14B, soil is clay-ish, heavy, retains water. **do not dig when wet.** it turns into pottery
+- raspberries (`Glen Ample`) love the north fence. cut the old canes to the ground in *late winter*, not autumn. i did autumn once, lost the lot
+- slugs: beer traps work, but a ring of crushed eggshell does nothing. i've tested it. (n=1, one very sad lettuce)
+- garlic: plant on the shortest day, harvest when the bottom third of the leaves go brown. **not** before. Frederika said "when it looks sad". she's right
+- beans: runner beans, `Painted Lady` (red and white flowers, hummingbird moths? no that's America. bees anyway). pinch the tips at the top of the cane
+- compost bin 2 is the "hot" one. bin 1 is the "give up" one. don't mix them up. they smell different
+- water butt: needs a lid, otherwise a hedgehog will drown in it, and then you'll know sadness. there's a plank in it now as a ramp
+
+---
+
+## network voodoo
+
+- check what's listening: `sudo ss -tulpn` (not `netstat`, the 2009 way)
+- who is using port 8080: `sudo lsof -i :8080`
+- DNS being weird: `resolvectl status`, and `dig +short example.com @1.1.1.1` to compare. If the second works and the first doesn't, it's my router. **it's always my router**
+- flush: `sudo resolvectl flush-caches`
+- "is my port open from outside": from another machine, `nc -zv host 2299`. (or `nmap -p 2299 host` if i'm feeling flush)
+- wireguard:
+  - up: `sudo wg-quick up wg0`
+  - down: `sudo wg-quick down wg0`
+  - show: `sudo wg show`
+  - **if handshake never happens** -> check the clock, check the endpoint port, check `AllowedIPs` isn't missing a /32. 90% of it is a typo in the key (one character off, because i typed it, because i hate copy-paste)
+- the router (a `TL-WR841` flashed with something in 2019) reboots itself at 3:12 am. i never found out why. i have a cron job that pings Google and logs it, in `~/pinglog.txt`. 30 MB now. it tells me nothing
+
+### a thing i wrote once and can't find
+
+there was a one-liner that listed the 10 most common IPs in an nginx log. it went something like
+
+```bash
+awk '{print $1}' /var/log/nginx/access.log | sort | uniq -c | sort -rn | head -10
+```
+
+and then the *better* version that skipped my own IP:
+
+```bash
+awk '$1 != "192.168.1.20" {print $1}' /var/log/nginx/access.log | sort | uniq -c | sort -rn | head
+```
+
+(the first column is count, the second the IP. don't swap them in your head. i have)
+
+---
+
+## todo (maybe)
+
+- [ ] actually set up backups, not the "I'll copy to a USB when I remember" kind. restic -> the Falkenstein box. test the restore. **test the restore**
+- [ ] finish labelling the cables (there are four cables in a drawer labelled "?" and one labelled "definitely not this one")
+- [ ] work out what `/etc/cron.d/zz-old-thing` does before deleting it
+- [ ] the `ssh` config has 3 hosts I no longer own
+- [ ] write a proper dotfiles repo and stop emailing myself `.vimrc`
+- [ ] ask Corvin about the shared branch thing, apologise for the `wip`
+- [ ] one day: read the whole `man rsync`. (not today. it's 700 lines. in a bad mood. it's grown)
+
+*(if you're someone else reading this: hi. none of this is advice. it's a diary of mistakes with a table of contents.)*

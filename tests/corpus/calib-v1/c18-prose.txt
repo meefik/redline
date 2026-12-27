@@ -1,0 +1,131 @@
+CITY OF HARROWMERE
+
+ORDINANCE NO. 2026-37
+
+AN ORDINANCE AMENDING CHAPTER 14 OF THE HARROWMERE MUNICIPAL CODE TO REGULATE THE OPERATION OF SHARED ELECTRIC SCOOTERS AND SIMILAR DEVICES ON PUBLIC WAYS, TO ESTABLISH A PERMIT PROGRAM FOR OPERATORS, AND TO PROVIDE FOR ENFORCEMENT AND REVIEW
+
+WHEREAS, shared electric scooters and similar small motorised devices have become a common means of short-distance travel within the City of Harrowmere (the "City"), and the City Council finds that such devices offer benefits in mobility, congestion and emissions; and
+
+WHEREAS, the City Council further finds that the unregulated placement of such devices on sidewalks, in transit stops and across accessible routes has obstructed pedestrians, particularly persons with mobility or visual impairments; and
+
+WHEREAS, the Department of Public Works has reported that, in the twelve months ending 30 June 2026, it received four hundred and eleven complaints concerning abandoned or improperly parked devices, and the Harrowmere Fire District has reported nineteen incidents in which a device obstructed an access lane; and
+
+WHEREAS, the Traffic Safety Committee has recommended a program of permits, parking standards, speed limits in defined districts, and data sharing, in order to protect public safety while allowing the service to continue;
+
+NOW, THEREFORE, THE CITY COUNCIL OF THE CITY OF HARROWMERE DOES ORDAIN AS FOLLOWS:
+
+SECTION 1. AMENDMENT OF THE MUNICIPAL CODE
+
+Chapter 14 of the Harrowmere Municipal Code is hereby amended by adding a new Article VII, entitled "Shared Micromobility Devices," consisting of Sections 14-701 through 14-712, to read as set forth in Sections 2 through 13 of this Ordinance.
+
+SECTION 2. DEFINITIONS (Section 14-701)
+
+For the purposes of this Article, the following terms have the meanings given:
+
+(a) "Shared device" means any electrically assisted scooter, bicycle or similar vehicle of not more than fifty kilograms in weight and with a maximum assisted speed of not more than thirty kilometres per hour, which is made available to members of the public for short-term rental through a digital platform.
+
+(b) "Operator" means any person, firm or corporation that makes shared devices available for rental within the City.
+
+(c) "Director" means the Director of Public Works or the Director's designee.
+
+(d) "Restricted district" means the Old Quay District, the Central Market Precinct and any other area designated by resolution of the City Council on the recommendation of the Traffic Safety Committee.
+
+(e) "Public way" means any street, alley, sidewalk, plaza, path or other place open to public passage and owned or controlled by the City.
+
+SECTION 3. PERMIT REQUIRED (Section 14-702)
+
+(a) No person shall operate a shared device program within the City, or place or leave a shared device on any public way for rental, unless that person holds a valid permit issued by the Director under this Article.
+
+(b) A permit shall be valid for one year from the date of issue and may be renewed on application made not less than sixty days before expiration.
+
+(c) A permit is personal to the operator and shall not be transferred, assigned or sublet.
+
+SECTION 4. APPLICATION AND FEES (Section 14-703)
+
+(a) An application shall be made on a form prescribed by the Director and shall include: the operator's legal name and address; the name of a responsible agent available at all hours; the number of devices proposed; a description of the technology used to locate and disable devices; proof of insurance as required by Section 14-707; and a plan for rebalancing, maintenance and response to complaints.
+
+(b) The application fee shall be one thousand two hundred dollars ($1,200.00). In addition, the permit fee shall be twenty-five dollars ($25.00) per device per year, payable on issue. The fees are intended to recover the City's reasonable costs of administration and enforcement and shall be reviewed annually.
+
+(c) The Director shall grant or deny a complete application within forty-five days. A denial shall state its reasons in writing.
+
+(d) The Director may issue permits to no more than four operators at the same time and shall cap the aggregate number of permitted devices in the City at two thousand five hundred during the first year of the program. If more qualified applicants apply than the number of permits available, the Director shall award permits on the basis of the application's merit regarding safety, equity of service area, and the quality of the proposed maintenance plan.
+
+SECTION 5. OPERATING STANDARDS (Section 14-704)
+
+(a) Speed. A person shall not ride a shared device at a speed exceeding twenty-five kilometres per hour on a public way, or exceeding eight kilometres per hour in a restricted district. The operator shall configure each device to enforce these limits by geofencing.
+
+(b) Where riding is permitted. Shared devices shall be ridden in bicycle lanes where provided and otherwise on the roadway at the right-hand edge. A person shall not ride a shared device on a sidewalk, except where a sign expressly permits it or where a person is dismounting to enter a property.
+
+(c) Riders. No person under sixteen years of age shall rent or ride a shared device. Not more than one person shall ride a device at the same time. The operator shall require age verification at the time of registration.
+
+(d) Lighting. Each device shall display a white light to the front and a red light or reflector to the rear when used between sunset and sunrise.
+
+(e) Hearing. A rider shall not wear headphones in both ears while riding.
+
+SECTION 6. PARKING (Section 14-705)
+
+(a) A shared device shall be parked upright, within a designated parking zone where one is marked, and otherwise in the furniture zone of a sidewalk at least one metre from a curb ramp, crosswalk, fire hydrant, transit shelter, building entrance or driveway.
+
+(b) A device shall not be left in a manner that leaves less than one and a half metres of clear sidewalk width for pedestrians.
+
+(c) The operator's application shall require that each rider photograph the parked device when ending a trip. The operator shall retain the photograph for thirty days and shall provide it to the City on request.
+
+(d) A device parked in violation of this Section shall be relocated by the operator within two hours of notice from the City by telephone or by the operator's reporting channel, or within thirty minutes where the device obstructs a fire lane, an accessible route or a transit stop.
+
+SECTION 7. DATA AND PRIVACY (Section 14-706)
+
+(a) Each operator shall provide to the Director, through an interface approved by the Director, anonymised data on trips, including the start and end time, start and end location rounded to the nearest one hundred metres, distance and duration. The data shall be delivered not less often than monthly.
+
+(b) The operator shall not disclose to the City any information that identifies an individual rider unless required by a lawful warrant or subpoena.
+
+(c) The City shall retain data received under this Section for not more than twenty-four months and shall use it only for transportation planning, enforcement of this Article and safety analysis.
+
+SECTION 8. INSURANCE AND INDEMNITY (Section 14-707)
+
+(a) An operator shall maintain commercial general liability insurance in an amount of not less than two million dollars ($2,000,000.00) per occurrence, naming the City, its officers and employees as additional insureds.
+
+(b) The operator shall defend, indemnify and hold harmless the City against any claim for injury or damage arising out of the operator's program, except to the extent caused by the City's gross negligence or willful misconduct.
+
+SECTION 9. EQUITY REQUIREMENTS (Section 14-708)
+
+(a) At least twenty percent of the devices an operator places in service shall be made available, at the start of each day, in the neighbourhoods identified in Schedule A as underserved by public transit.
+
+(b) Each operator shall offer a discounted fare of not more than half the standard fare to persons enrolled in the City's low-income transit assistance program, and shall allow payment by means other than a smartphone application and a credit card.
+
+(c) Each operator shall make available to the public a telephone number, answered by a person during business hours, for complaints and reports.
+
+SECTION 10. ENFORCEMENT (Section 14-709)
+
+(a) An operator who violates this Article is subject to a civil penalty of not more than five hundred dollars ($500.00) for each violation, and each day on which a violation continues is a separate violation.
+
+(b) A person who rides a shared device in violation of Section 14-704 or Section 14-705 is subject to a civil infraction with a fine of not more than seventy-five dollars ($75.00).
+
+(c) The Director may suspend a permit for up to thirty days where an operator has accumulated more than fifty uncorrected parking violations in a calendar month, and may revoke a permit for repeated or serious violations, following notice and an opportunity to be heard.
+
+SECTION 11. APPEALS (Section 14-710)
+
+An operator aggrieved by a denial, suspension or revocation may appeal to the City Manager by written notice filed within fifteen days of the decision. The City Manager shall hold a hearing within thirty days and shall issue a written decision within fourteen days after the hearing. The decision of the City Manager is final, subject to judicial review as provided by law.
+
+SECTION 12. REVIEW (Section 14-711)
+
+The Traffic Safety Committee shall report to the City Council on the operation of the program not later than eighteen months after the effective date of this Ordinance. The report shall include crash and injury data, the number of complaints, compliance by operators, and any recommendations on the cap on devices and the level of fees.
+
+SECTION 13. SEVERABILITY (Section 14-712)
+
+If any section, clause or provision of this Article is held invalid or unconstitutional by a court of competent jurisdiction, such holding shall not affect the validity of the remaining provisions.
+
+SECTION 14. EFFECTIVE DATE
+
+This Ordinance shall take effect sixty days after its final passage and publication, except that the Director may accept applications beginning on the date of publication.
+
+INTRODUCED at a regular meeting of the City Council on the ninth day of September, 2026, by Councilmember Anselm Teodoro-Voss.
+
+PASSED on second reading on the seventh day of October, 2026, by a vote of six in favor and one opposed, Councilmember Rhiannon Achterberg voting against.
+
+APPROVED this eighth day of October, 2026.
+
+Mayor Philippa Dunmore-Quist
+
+ATTEST: Jorund Callaghan-Bright, City Clerk
+
+APPROVED AS TO FORM: Ines Valcourt, City Attorney

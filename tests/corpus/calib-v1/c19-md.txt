@@ -1,0 +1,140 @@
+# Information Security Policy: Workstations and Removable Media
+
+**Policy number:** SEC-POL-014
+**Version:** 3.2
+**Effective:** 1 January 2027
+**Policy owner:** Chief Information Security Officer
+**Approved by:** Risk and Audit Committee, meeting of 9 December 2026
+**Next scheduled review:** 1 January 2028
+
+## 1. Purpose
+
+This policy sets the minimum security requirements for laptops, desktops and removable storage used to handle Fennimore Logistics information. Its aim is to reduce the chance that the loss, theft or compromise of an endpoint leads to the disclosure of customer data, shipment records or company financial information.
+
+## 2. Scope
+
+The policy applies to:
+
+- all employees, contractors, interns and temporary staff ("users");
+- every company-owned workstation, whether in an office, at home or in transit;
+- personally owned devices enrolled in the bring-your-own-device program (BYOD);
+- all USB drives, external disks, memory cards and optical media that carry company information.
+
+It does not apply to mobile phones and tablets, which are covered by SEC-POL-015, or to servers, which are covered by SEC-POL-009.
+
+## 3. Definitions
+
+| Term | Definition |
+|---|---|
+| Endpoint | A laptop or desktop computer used by a person |
+| Managed endpoint | An endpoint enrolled in the device management service and receiving policy |
+| Removable media | Any portable storage that can be attached to an endpoint |
+| Restricted data | Data classified as Confidential or Highly Confidential under SEC-POL-002 |
+| Privileged user | A user with administrative rights on an endpoint or service |
+
+## 4. Policy statements
+
+### 4.1 Ownership and enrollment
+
+1. Every endpoint that connects to the corporate network or stores company data MUST be a managed endpoint.
+2. Users MUST NOT disable or remove the management agent, endpoint protection or the disk encryption service.
+3. An unmanaged device MAY access only the public web portal and MUST NOT download restricted data.
+
+### 4.2 Baseline configuration
+
+Each managed endpoint MUST meet the following baseline before it can reach internal systems.
+
+| Control | Requirement |
+|---|---|
+| Operating system | A vendor-supported version, no more than one major release behind |
+| Patching | Critical updates within 7 days, others within 30 days |
+| Disk encryption | Full-disk encryption enabled with keys escrowed to the management service |
+| Screen lock | Automatic lock after 10 minutes of inactivity |
+| Firewall | Host firewall enabled, inbound connections denied by default |
+| Endpoint protection | Anti-malware active with signatures less than 24 hours old |
+| Local administrator | Not granted to standard users |
+
+A device that fails a baseline check is placed in a restricted network segment until it is corrected. After 14 days of non-compliance, the device is blocked and the user's manager is informed.
+
+### 4.3 Authentication
+
+- Users MUST sign in with the company identity provider and a second factor.
+- Passwords on local accounts MUST be unique and at least 14 characters long where a password is used.
+- Shared local accounts are prohibited. Where a shared kiosk is operationally necessary, the owner MUST obtain a written exception from the CISO.
+
+### 4.4 Software
+
+1. Software MUST come from the approved catalog or an approved vendor.
+2. Users MAY request additional software through the service desk, which will assess licensing and security within five working days.
+3. Browser extensions that read page content on all sites require approval.
+4. Software that circumvents controls, such as tools for bypassing proxy filtering, is prohibited.
+
+### 4.5 Removable media
+
+Removable media is a frequent route for both data loss and malware. The following rules apply.
+
+- Storing Restricted data on removable media is prohibited unless the media is hardware-encrypted or encrypted by the approved tool, and its use is recorded in the media register.
+- Removable media from outside the company MUST NOT be connected to a managed endpoint. A user who finds an unknown drive MUST hand it to the security team unconnected.
+- Auto-run features are disabled. Endpoint protection scans every device on connection.
+- Company-issued media MUST be labeled with an asset number and returned to the security team for secure erasure when no longer needed.
+
+> **Rationale:** In the 2025 internal exercise, 11 of 30 dropped USB drives were connected within a day. Technical controls reduce the damage; they do not replace judgment.
+
+### 4.6 Working away from the office
+
+- A device MUST NOT be left unattended in a vehicle, and MUST be kept in hand luggage when traveling.
+- Users MUST use the corporate VPN on public or shared networks.
+- Privacy screens are required when working with Restricted data in public places.
+- When traveling to a country on the high-risk list maintained by Security, users MUST use a loan device from the travel pool and MUST NOT take their regular device.
+
+### 4.7 Loss, theft and incidents
+
+A user who loses an endpoint or removable media, or suspects compromise, MUST report it within one hour of noticing, by telephone to the security line if possible, otherwise by the incident form. The security team will:
+
+1. lock and, where necessary, remotely wipe the device;
+2. revoke sessions and rotate credentials associated with the user;
+3. assess whether Restricted data was exposed and, if so, start the data breach procedure;
+4. record the event in the incident register.
+
+Users will not be disciplined for good-faith, prompt reports. Delay in reporting may be treated as a separate violation.
+
+### 4.8 Disposal and reuse
+
+Storage on retired endpoints MUST be erased with a method that meets the standard in SEC-STD-006 and a certificate of erasure kept for three years. Devices passed to another user are first reset and re-enrolled.
+
+## 5. Roles and responsibilities
+
+| Role | Responsibility |
+|---|---|
+| CISO | Owns the policy, approves exceptions, reports to the committee |
+| IT Operations | Operates device management, patching and encryption |
+| Security Operations | Monitors endpoint alerts and handles incidents |
+| Line managers | Ensure that team members complete training and follow the policy |
+| Users | Follow this policy and report problems promptly |
+
+## 6. Exceptions
+
+An exception request MUST state the business need, the risk, compensating controls and an end date not more than 12 months away. The CISO decides; exceptions touching Restricted data also need approval from the data owner. All exceptions are kept in the exception register and reviewed quarterly.
+
+Example of a valid exception: a laboratory instrument whose vendor software only runs on an operating system no longer supported. Compensating controls might include placing it on an isolated network with no internet access and allowing only scheduled file transfers through a hardened gateway.
+
+## 7. Compliance and enforcement
+
+Compliance is measured by monthly reports from the device management service. The target is 97 percent of managed endpoints meeting the baseline at the end of each month. Violations of this policy may result in loss of access, mandatory retraining and, where appropriate, disciplinary action under the employee handbook or contractual remedies for contractors.
+
+## 8. Related documents
+
+- SEC-POL-002 Data Classification
+- SEC-POL-009 Server Hardening
+- SEC-POL-015 Mobile Devices
+- SEC-STD-006 Media Sanitization
+- HR-HDB-001 Employee Handbook
+
+## 9. Revision history
+
+| Version | Date | Change |
+|---|---|---|
+| 3.2 | 2026-12-09 | Added travel loan-device rule; shortened reporting window from 4 hours to 1 hour |
+| 3.1 | 2025-11-18 | Added BYOD scope and browser extension approval |
+| 3.0 | 2025-01-06 | Rewritten after annual review; introduced baseline table |
+| 2.4 | 2023-10-02 | Clarified removable media register |

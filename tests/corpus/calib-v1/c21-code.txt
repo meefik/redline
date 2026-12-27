@@ -1,0 +1,280 @@
+// Gärsteuerung für die Kleinbrauerei "Hopfenstern" in Bamberg.
+//
+// Dieses Programm liest die Temperaturfühler der Gärtanks aus, vergleicht sie
+// mit dem Sollprofil der jeweiligen Sorte und schaltet die Kühlventile. Es ist
+// bewusst klein gehalten: keine Datenbank, nur eine Konfigurationsdatei und ein
+// Logfile, damit der Braumeister es auch am Sonntagabend noch versteht.
+
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Sorte beschreibt ein Gärprofil: Die Temperatur wird in Stufen über die Tage
+// der Hauptgärung gefahren.
+type Sorte struct {
+	Name         string  `json:"name"`
+	Hefe         string  `json:"hefe"`
+	Stammwuerze  float64 `json:"stammwuerze"` // in Grad Plato
+	Stufen       []Stufe `json:"stufen"`
+	MaxAbweichung float64 `json:"max_abweichung"`
+}
+
+// Stufe ist ein Abschnitt des Profils: ab Tag `Ab` gilt die Solltemperatur.
+type Stufe struct {
+	Ab    int     `json:"ab"`
+	Soll  float64 `json:"soll"`
+	Notiz string  `json:"notiz,omitempty"`
+}
+
+// Tank ist ein einzelner Gärbehälter mit seinem aktuellen Zustand.
+type Tank struct {
+	ID          string
+	Sorte       *Sorte
+	Befuellt    time.Time
+	Fuellmenge  int // Liter
+	Ventil      bool
+	LetzteTemp  float64
+	LetzteLesung time.Time
+	Alarme      []string
+}
+
+// Anlage fasst alle Tanks zusammen und schützt sie mit einem Mutex, weil der
+// Lese-Thread und der Web-Status-Thread gleichzeitig zugreifen.
+type Anlage struct {
+	mu    sync.Mutex
+	Tanks map[string]*Tank
+	Log   *os.File
+}
+
+var ErrKeinFuehler = errors.New("kein Temperaturfühler antwortet")
+
+// SollTemperatur liefert die Solltemperatur für den gegebenen Gärtag. Liegt der
+// Tag vor der ersten Stufe, gilt die erste Stufe; liegt er hinter der letzten,
+// gilt die letzte (die Reifung bei Lagertemperatur).
+func (s *Sorte) SollTemperatur(tag int) float64 {
+	if len(s.Stufen) == 0 {
+		return math.NaN()
+	}
+	ergebnis := s.Stufen[0].Soll
+	for _, st := range s.Stufen {
+		if tag >= st.Ab {
+			ergebnis = st.Soll
+		} else {
+			break
+		}
+	}
+	return ergebnis
+}
+
+// Gaertag zählt die vollen Tage seit dem Befüllen.
+func (t *Tank) Gaertag(jetzt time.Time) int {
+	if t.Befuellt.IsZero() {
+		return 0
+	}
+	return int(jetzt.Sub(t.Befuellt).Hours() / 24)
+}
+
+// ladeSorten liest die Sortendatei. Fehler werden mit dem Dateinamen versehen,
+// damit man im Log sofort sieht, welche Datei kaputt ist.
+func ladeSorten(pfad string) (map[string]*Sorte, error) {
+	roh, err := os.ReadFile(pfad)
+	if err != nil {
+		return nil, fmt.Errorf("Sortendatei %q nicht lesbar: %w", pfad, err)
+	}
+	var liste []*Sorte
+	if err := json.Unmarshal(roh, &liste); err != nil {
+		return nil, fmt.Errorf("Sortendatei %q fehlerhaft: %w", pfad, err)
+	}
+	sorten := make(map[string]*Sorte, len(liste))
+	for _, s := range liste {
+		if s.MaxAbweichung <= 0 {
+			s.MaxAbweichung = 0.8 // Standard: knapp ein Grad Spielraum
+		}
+		sort.Slice(s.Stufen, func(i, j int) bool { return s.Stufen[i].Ab < s.Stufen[j].Ab })
+		sorten[strings.ToLower(s.Name)] = s
+	}
+	return sorten, nil
+}
+
+// Regelentscheidung ist das Ergebnis eines Regelschritts für einen Tank.
+type Regelentscheidung struct {
+	Ventil  bool
+	Grund   string
+	Alarm   string
+}
+
+// regle entscheidet mit einer einfachen Zweipunktregelung mit Hysterese, ob das
+// Kühlventil offen sein soll. Eine PID-Regelung wäre genauer, aber die Ventile
+// der Firma Kellermann schalten nur auf oder zu und altern bei häufigem
+// Takten; deshalb die Hysterese von einem halben Grad.
+func regle(t *Tank, jetzt time.Time) Regelentscheidung {
+	soll := t.Sorte.SollTemperatur(t.Gaertag(jetzt))
+	if math.IsNaN(soll) {
+		return Regelentscheidung{Ventil: false, Grund: "kein Profil", Alarm: "Sorte ohne Stufen"}
+	}
+	const hysterese = 0.5
+	abw := t.LetzteTemp - soll
+
+	e := Regelentscheidung{Ventil: t.Ventil}
+	switch {
+	case abw > hysterese:
+		e.Ventil = true
+		e.Grund = fmt.Sprintf("%.1f °C über Soll, Kühlung an", abw)
+	case abw < -hysterese:
+		e.Ventil = false
+		e.Grund = fmt.Sprintf("%.1f °C unter Soll, Kühlung aus", -abw)
+	default:
+		e.Grund = "im Toleranzband, Zustand bleibt"
+	}
+
+	if math.Abs(abw) > t.Sorte.MaxAbweichung*2 {
+		e.Alarm = fmt.Sprintf("Tank %s weicht um %.1f °C ab (Sorte %s)", t.ID, abw, t.Sorte.Name)
+	}
+	if jetzt.Sub(t.LetzteLesung) > 10*time.Minute {
+		e.Alarm = fmt.Sprintf("Tank %s: letzte Messung vor %s", t.ID, jetzt.Sub(t.LetzteLesung).Round(time.Minute))
+	}
+	return e
+}
+
+// schritt führt einen Regelzyklus über alle Tanks aus und gibt die
+// Statuszeilen für das Log zurück.
+func (a *Anlage) schritt(jetzt time.Time) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	ids := make([]string, 0, len(a.Tanks))
+	for id := range a.Tanks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids) // stabile Reihenfolge, damit das Log lesbar bleibt
+
+	zeilen := make([]string, 0, len(ids))
+	for _, id := range ids {
+		t := a.Tanks[id]
+		e := regle(t, jetzt)
+		if e.Ventil != t.Ventil {
+			t.Ventil = e.Ventil
+		}
+		if e.Alarm != "" {
+			t.Alarme = append(t.Alarme, e.Alarm)
+			if len(t.Alarme) > 20 {
+				t.Alarme = t.Alarme[len(t.Alarme)-20:]
+			}
+		}
+		zustand := "zu"
+		if t.Ventil {
+			zustand = "auf"
+		}
+		zeilen = append(zeilen, fmt.Sprintf("%s | %-12s | Tag %2d | Ist %5.1f | Ventil %-3s | %s",
+			jetzt.Format("15:04:05"), id, t.Gaertag(jetzt), t.LetzteTemp, zustand, e.Grund))
+	}
+	return zeilen
+}
+
+// liesFuehler parst eine Zeile der seriellen Schnittstelle im Format
+// "TANK-03=12.4" und trägt den Wert ein. Ungültige Zeilen werden gemeldet,
+// nicht verschluckt.
+func (a *Anlage) liesFuehler(zeile string, jetzt time.Time) error {
+	teile := strings.SplitN(strings.TrimSpace(zeile), "=", 2)
+	if len(teile) != 2 {
+		return fmt.Errorf("unlesbare Zeile %q", zeile)
+	}
+	var wert float64
+	if _, err := fmt.Sscanf(teile[1], "%f", &wert); err != nil {
+		return fmt.Errorf("Wert in %q ist keine Zahl: %w", zeile, err)
+	}
+	if wert < -5 || wert > 40 {
+		return fmt.Errorf("Wert %.1f in %q liegt außerhalb des plausiblen Bereichs", wert, zeile)
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t, ok := a.Tanks[teile[0]]
+	if !ok {
+		return fmt.Errorf("unbekannter Tank %q", teile[0])
+	}
+	t.LetzteTemp = wert
+	t.LetzteLesung = jetzt
+	return nil
+}
+
+func main() {
+	sorten, err := ladeSorten("sorten.json")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Abbruch:", err)
+		os.Exit(1)
+	}
+
+	anlage := &Anlage{Tanks: map[string]*Tank{}}
+	start := time.Now().Add(-52 * time.Hour)
+	anlage.Tanks["TANK-01"] = &Tank{ID: "TANK-01", Sorte: sorten["rauchbier"], Befuellt: start, Fuellmenge: 1200}
+	anlage.Tanks["TANK-02"] = &Tank{ID: "TANK-02", Sorte: sorten["kellerbier"], Befuellt: start.Add(-72 * time.Hour), Fuellmenge: 800}
+
+	eingabe := bufio.NewScanner(os.Stdin)
+	for eingabe.Scan() {
+		jetzt := time.Now()
+		if err := anlage.liesFuehler(eingabe.Text(), jetzt); err != nil {
+			fmt.Fprintln(os.Stderr, "Warnung:", err)
+			continue
+		}
+		for _, z := range anlage.schritt(jetzt) {
+			fmt.Println(z)
+		}
+	}
+	if err := eingabe.Err(); err != nil {
+		fmt.Fprintln(os.Stderr, "Lesefehler:", ErrKeinFuehler, err)
+		os.Exit(2)
+	}
+}
+
+// Bericht fasst den Zustand der gesamten Anlage für den Braumeister zusammen.
+// Er wird jeden Morgen um sechs Uhr ausgegeben und enthält nur, was wirklich
+// Handlung verlangt: Alarme, Tanks mit offenem Ventil und Tanks, deren Gärung
+// laut Profil bald in die Reifephase wechselt.
+func (a *Anlage) Bericht(jetzt time.Time) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Gärbericht vom %s\n", jetzt.Format("02.01.2006, 15:04 Uhr"))
+	fmt.Fprintf(&sb, "%s\n", strings.Repeat("=", 44))
+
+	gesamt := 0
+	ids := make([]string, 0, len(a.Tanks))
+	for id := range a.Tanks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	for _, id := range ids {
+		t := a.Tanks[id]
+		gesamt += t.Fuellmenge
+		tag := t.Gaertag(jetzt)
+		soll := t.Sorte.SollTemperatur(tag)
+
+		fmt.Fprintf(&sb, "%s (%s, %d l): Tag %d, Ist %.1f °C, Soll %.1f °C\n",
+			id, t.Sorte.Name, t.Fuellmenge, tag, t.LetzteTemp, soll)
+
+		// Wechselt das Profil innerhalb der nächsten 24 Stunden die Stufe?
+		morgen := t.Sorte.SollTemperatur(tag + 1)
+		if !math.IsNaN(morgen) && morgen != soll {
+			fmt.Fprintf(&sb, "  Hinweis: morgen neue Stufe, Soll %.1f °C\n", morgen)
+		}
+		for _, alarm := range t.Alarme {
+			fmt.Fprintf(&sb, "  ALARM: %s\n", alarm)
+		}
+	}
+	fmt.Fprintf(&sb, "Gesamtmenge in der Gärung: %d Liter\n", gesamt)
+	return sb.String()
+}

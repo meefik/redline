@@ -1,0 +1,187 @@
+# RFC 014 : Réservation des salles de la médiathèque de Villeneuve-les-Prés
+
+- **Statut** : en discussion
+- **Auteure** : Camille Aubertin, service numérique
+- **Relecteurs** : Hugo Pélissier (accueil), Nadia Benkhelifa (animation), Théo Marchand (infrastructure)
+- **Date** : 12 mars
+- **Remplace** : la feuille de calcul partagée « Salles_2023_v7 »
+
+## 1. Résumé
+
+La médiathèque dispose de quatre salles que les associations, les écoles et les habitants peuvent réserver : la salle Giono (60 places), la salle des Trois Fontaines (24 places), l'atelier numérique (12 postes) et le petit studio d'enregistrement. Aujourd'hui, les demandes arrivent par téléphone, par courriel et au guichet, et sont reportées à la main dans un tableur. Ce document propose un service de réservation simple, hébergé sur notre infrastructure, qui remplace le tableur sans bouleverser les habitudes de l'équipe.
+
+## 2. Pourquoi changer
+
+Depuis septembre, nous avons relevé les problèmes suivants :
+
+1. **Doubles réservations.** Trois cas en six mois, dont un le jour du carnaval des écoles, avec deux groupes devant la même porte.
+2. **Pas de trace des annulations.** Une salle reste « occupée » dans le tableur alors que l'association a prévenu par téléphone, parce que personne n'a pensé à effacer la ligne.
+3. **Aucune statistique.** Le conseil municipal nous demande chaque année un taux d'occupation ; nous le calculons à la main en janvier, avec des erreurs.
+4. **Règles non appliquées.** Un même demandeur ne devrait pas bloquer plus de deux créneaux par semaine, mais rien ne le vérifie.
+
+## 3. Objectifs et hors-objectifs
+
+### Objectifs
+
+- Empêcher techniquement les chevauchements de créneaux sur une même salle.
+- Permettre au public de demander un créneau en ligne ; l'équipe valide.
+- Garder une trace de chaque changement d'état (demande, validation, refus, annulation).
+- Produire un export mensuel du taux d'occupation.
+- Fonctionner sur le petit serveur existant (2 vCPU, 4 Go).
+
+### Hors-objectifs
+
+- Paiement en ligne : les salles sont gratuites pour les associations de la commune.
+- Gestion du matériel prêté (vidéoprojecteurs, sonorisation) : prévue pour une version ultérieure.
+- Application mobile : le site adaptatif suffit.
+
+## 4. Modèle de données
+
+Quatre tables suffisent.
+
+| Table | Rôle | Champs principaux |
+|---|---|---|
+| `salle` | les espaces réservables | `id`, `nom`, `capacite`, `ouverte_au_public` |
+| `demandeur` | personne ou structure | `id`, `nom`, `courriel`, `type` (asso, école, particulier) |
+| `reservation` | un créneau demandé | `id`, `salle_id`, `demandeur_id`, `debut`, `fin`, `etat`, `motif` |
+| `historique` | journal des changements | `id`, `reservation_id`, `ancien_etat`, `nouvel_etat`, `auteur`, `date` |
+
+États possibles d'une réservation : `demandee`, `validee`, `refusee`, `annulee`, `terminee`.
+
+L'exclusion des chevauchements est confiée à la base de données, pas à l'application, pour qu'aucune erreur de code ne puisse la contourner :
+
+```sql
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+ALTER TABLE reservation
+  ADD CONSTRAINT pas_de_chevauchement
+  EXCLUDE USING gist (
+    salle_id WITH =,
+    tstzrange(debut, fin, '[)') WITH &&
+  )
+  WHERE (etat IN ('demandee', 'validee'));
+```
+
+Ainsi, une demande refusée ou annulée libère automatiquement le créneau.
+
+## 5. Interface de programmation
+
+Le service expose une API HTTP en JSON, utilisée par le site public et par l'outil interne de l'équipe.
+
+| Méthode | Chemin | Description |
+|---|---|---|
+| `GET` | `/salles` | liste des salles ouvertes au public |
+| `GET` | `/salles/{id}/disponibilites?du=...&au=...` | créneaux libres sur une période |
+| `POST` | `/reservations` | dépose une demande |
+| `POST` | `/reservations/{id}/validation` | validation par l'équipe |
+| `POST` | `/reservations/{id}/annulation` | annulation par le demandeur ou l'équipe |
+| `GET` | `/statistiques/occupation?mois=2025-04` | taux d'occupation du mois |
+
+Exemple de demande :
+
+```json
+{
+  "salle_id": 2,
+  "debut": "2025-04-18T14:00:00+02:00",
+  "fin": "2025-04-18T17:30:00+02:00",
+  "motif": "Répétition de la chorale Les Voix du Lavoir",
+  "demandeur": {
+    "nom": "Association Les Voix du Lavoir",
+    "courriel": "contact@voixdulavoir.example",
+    "type": "asso"
+  }
+}
+```
+
+En cas de conflit, le service répond `409` avec le créneau qui bloque :
+
+```json
+{
+  "erreur": "chevauchement",
+  "message": "La salle des Trois Fontaines est déjà réservée de 15h00 à 16h00.",
+  "creneau_bloquant": { "debut": "2025-04-18T15:00:00+02:00", "fin": "2025-04-18T16:00:00+02:00" }
+}
+```
+
+## 6. Règles métier
+
+- Un créneau dure entre 30 minutes et 8 heures.
+- Les réservations sont possibles de 3 mois à l'avance jusqu'à 48 heures avant le début.
+- Un demandeur de type `particulier` ne peut pas avoir plus de **2 créneaux** validés par semaine ; une association, 4.
+- Les salles sont fermées les jours fériés et le dimanche, sauf dérogation saisie par l'équipe.
+- Une demande non traitée au bout de 5 jours ouvrés est rappelée automatiquement à Hugo et Nadia.
+
+## 7. Notifications
+
+Chaque changement d'état envoie un courriel au demandeur. Le modèle de message est stocké dans un fichier par état afin que l'équipe puisse en modifier le ton sans intervention technique. Exemple de variables disponibles :
+
+```text
+{{ nom_demandeur }}   {{ salle }}   {{ date_longue }}
+{{ heure_debut }}     {{ heure_fin }}   {{ lien_annulation }}
+```
+
+## 8. Alternatives étudiées
+
+1. **Garder le tableur et ajouter des règles de validation.** Rejeté : impossible d'empêcher les chevauchements entre deux utilisateurs simultanés.
+2. **Utiliser un agenda partagé du commerce.** Rejeté : données hébergées hors de l'Union, pas de règles par type de demandeur.
+3. **Adopter le logiciel de réservation de la communauté de communes.** Intéressant mais prévu pour 2027 ; nous avons besoin d'une solution avant la saison des spectacles.
+
+## 9. Migration
+
+1. Importer les réservations futures du tableur (script ponctuel, vérification manuelle des 40 lignes ambiguës).
+2. Faire tourner les deux systèmes en parallèle pendant **trois semaines**.
+3. Geler le tableur en lecture seule, puis l'archiver.
+
+## 10. Risques
+
+| Risque | Probabilité | Impact | Parade |
+|---|---|---|---|
+| L'équipe n'adopte pas l'outil | moyenne | élevé | formation d'une heure, accompagnement au guichet |
+| Panne du serveur un samedi | faible | moyen | sauvegarde nocturne, export PDF du planning de la semaine envoyé le vendredi |
+| Courriels classés en indésirables | moyenne | moyen | domaine d'envoi dédié, signature SPF et DKIM |
+
+## 11. Questions ouvertes
+
+- Faut-il autoriser des réservations récurrentes (« tous les mardis ») ? Nadia y est favorable, Théo craint la complexité des exceptions.
+- Le studio d'enregistrement demande-t-il une formation préalable avant la première réservation ?
+- Quelle durée de conservation pour l'historique ? Proposition : trois ans, puis anonymisation.
+
+Merci d'envoyer vos commentaires avant le 28 mars ; la décision sera prise à la réunion d'équipe suivante.
+
+## Annexe A : scénarios de test d'acceptation
+
+L'équipe a rédigé ces scénarios avec Hugo ; ils serviront de recette avant la mise en production.
+
+| N° | Scénario | Résultat attendu |
+|---|---|---|
+| 1 | Une association demande la salle Giono le samedi de 14 h à 18 h, créneau libre | la demande passe à `demandee`, un courriel d'accusé de réception part |
+| 2 | Une seconde demande chevauche la première, état `validee` | réponse `409`, aucun enregistrement créé |
+| 3 | La première réservation est annulée, puis la seconde est redéposée | la seconde est acceptée |
+| 4 | Un particulier demande un troisième créneau dans la même semaine | refus avec le message « limite hebdomadaire atteinte » |
+| 5 | Une demande de 15 minutes | refus : durée minimale de 30 minutes |
+| 6 | Une demande un dimanche | refus : salle fermée, sauf dérogation |
+| 7 | Une demande validée dont la date est passée | passe automatiquement à `terminee` à minuit |
+
+## Annexe B : calcul du taux d'occupation
+
+Le taux d'occupation d'une salle sur un mois est le rapport entre les heures réservées (états `validee` et `terminee`) et les heures d'ouverture théoriques.
+
+```sql
+SELECT s.nom,
+       ROUND(100.0 * COALESCE(SUM(EXTRACT(EPOCH FROM (r.fin - r.debut)) / 3600), 0)
+             / :heures_ouverture, 1) AS taux_pourcent
+FROM salle s
+LEFT JOIN reservation r
+       ON r.salle_id = s.id
+      AND r.etat IN ('validee', 'terminee')
+      AND r.debut >= :premier_jour
+      AND r.debut <  :premier_jour_suivant
+GROUP BY s.nom
+ORDER BY taux_pourcent DESC;
+```
+
+Pour avril, avec 26 jours d'ouverture de 8 heures, `:heures_ouverture` vaut 208. Le résultat est exporté en CSV et joint au rapport annuel présenté au conseil municipal.
+
+## Décision
+
+Au vu des commentaires reçus, l'équipe propose d'adopter la solution décrite, de reporter la gestion du matériel à la version 2 et de traiter les réservations récurrentes en phase 2, avec une limite de douze occurrences. Le calendrier visé est une mise en service le 2 juin, après les trois semaines de fonctionnement en parallèle.

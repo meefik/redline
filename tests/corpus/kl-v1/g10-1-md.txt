@@ -1,0 +1,222 @@
+# Protocol Synopsis: TARN-204
+
+**A Phase 2, randomised, double-blind, placebo-controlled, parallel-group study of vexaretinib in adults with steroid-dependent eosinophilic fasciitis**
+
+| Field | Value |
+|---|---|
+| Protocol number | TARN-204 (version 3.1, 22 October) |
+| Sponsor | Corvane Therapeutics Ltd, Dunmere Science Park |
+| Compound | vexaretinib (CVT-7718), oral selective inhibitor of tyrosine kinase 2 (TYK2) pseudokinase-domain signalling |
+| Registry identifier | EUCT-2026-501184-17-00 |
+| Planned sites | 22 in 7 countries |
+| Planned enrolment | 96 randomised (2:1) |
+| Coordinating investigator | Dr Halvard Quillfeather-Nwosu |
+| Statistical lead | Priyanka Detweiler-Amaro, PhD |
+
+---
+
+## 1. Background and rationale
+
+Eosinophilic fasciitis is a rare sclerosing disorder of the deep fascia. Patients present with symmetric induration of the forearms and shins, a "groove sign" along superficial veins, peripheral eosinophilia in about 60% of cases, and fascial thickening on MRI. First-line therapy is a glucocorticoid, usually prednisone-equivalent at 0.5 to 1 mg/kg/day, and roughly a third of patients relapse on taper. Steroid-sparing options (methotrexate, mycophenolate, tocilizumab) rest on case series.
+
+Vexaretinib binds the regulatory (JH2) domain of TYK2 with an in vitro Kd of 0.9 nM and spares JAK1, JAK2 and JAK3 at concentrations up to 10 uM. The rationale for the present study:
+
+- Fascial biopsies from 14 patients in the sponsor's translational cohort showed an interleukin-23 / interferon signature, with *IL23A* transcripts raised 11-fold over matched skin controls.
+- In the murine bleomycin-induced fasciitis model, 10 mg/kg twice daily reduced fascial thickness by 47% (95% CI 33 to 58) relative to vehicle at day 28.
+- Phase 1 (n = 48 healthy volunteers) established a half-life of 9.3 h, a steady-state accumulation ratio of 1.4, and no dose-limiting toxicity up to 60 mg once daily.
+
+## 2. Objectives and endpoints
+
+### 2.1 Primary
+
+Estimate the effect of vexaretinib 30 mg once daily versus placebo on the proportion of participants achieving **steroid-free remission** at Week 24.
+
+- *Definition of steroid-free remission:* prednisone-equivalent dose of 0 mg/day for at least the preceding 8 weeks, **and** a modified Rodnan skin score (mRSS) improvement of at least 30% from baseline, **and** no rescue therapy at any time after Week 8.
+
+### 2.2 Secondary
+
+1. Change from baseline in mRSS at Weeks 12 and 24.
+2. Change in fascial thickness on 3T MRI (mean of four predefined compartments, mm).
+3. Cumulative prednisone-equivalent dose between Weeks 0 and 24.
+4. Time to first relapse after steroid discontinuation.
+5. Patient-reported outcomes:
+   - HAQ-DI (0 to 3 scale)
+   - PROMIS Physical Function 8b, T-score
+   - Pain NRS (0 to 10), seven-day average
+6. Safety and tolerability, including grade 3 or higher adverse events (CTCAE v5.0).
+
+### 2.3 Exploratory
+
+- Serum CXCL10 and IL-17A at each study visit (reported as pg/mL).
+- Peripheral eosinophil count trajectory, stratified by baseline > 500 cells/uL versus <= 500 cells/uL.
+- Fascial biopsy transcriptomics at Week 12 in a consenting subset (target n = 30).
+  - Gene set: 62-gene IL-23 / interferon module
+  - Platform: bulk RNA-seq, 40 M paired-end reads per sample
+
+## 3. Study design
+
+The study has four periods:
+
+| Period | Weeks | Description |
+|---|---|---|
+| Screening | -4 to -1 | Eligibility, washout of excluded drugs, baseline MRI |
+| Double-blind treatment | 0 to 24 | Vexaretinib 30 mg or matching placebo once daily; protocol-mandated steroid taper from Week 2 |
+| Open-label extension | 24 to 52 | All participants on vexaretinib 30 mg; participants entering with active disease continue prednisone per investigator |
+| Safety follow-up | 56 | Phone call, 4 weeks after last dose |
+
+Randomisation is 2:1 (vexaretinib : placebo), stratified by (a) baseline prednisone-equivalent dose (< 20 mg versus >= 20 mg) and (b) disease duration (< 12 months versus >= 12 months). A permuted-block scheme with block size 6 is implemented in the interactive response system.
+
+### 3.1 Steroid taper
+
+From Week 2, prednisone (or equivalent) is reduced according to a fixed schedule unless a relapse criterion is met:
+
+| Starting dose (mg/day) | Reduction every 2 weeks | Earliest zero-dose week |
+|---|---|---|
+| >= 40 | 5 mg | 18 |
+| 20 to 39 | 2.5 mg | 18 |
+| 10 to 19 | 2.5 mg | 10 |
+| < 10 | 1 mg | 12 |
+
+A relapse is a worsening of mRSS by >= 4 points from the lowest value, or new fascial oedema on MRI, **and** investigator judgement that the change is not attributable to an intercurrent illness. After a relapse the dose reverts to the last effective level for 4 weeks, then the taper resumes once.
+
+## 4. Eligibility criteria
+
+### 4.1 Inclusion
+
+1. Age 18 to 75 years at signing.
+2. Diagnosis of eosinophilic fasciitis established by:
+   - full-thickness skin-to-muscle biopsy showing fascial thickening with lymphocytic and/or eosinophilic infiltrate, **or**
+   - MRI showing fascial enhancement, with a clinical picture documented by a rheumatologist or dermatologist.
+3. mRSS >= 10 (on the 0 to 3 scale across 17 sites, 51 maximum) at screening.
+4. Treated with glucocorticoid at a stable dose for at least 4 weeks before randomisation, with:
+   - prednisone-equivalent between 7.5 and 60 mg/day, and
+   - documented failure of at least one prior taper attempt (relapse at a dose >= 5 mg/day).
+5. Body mass index 17.0 to 38.0 kg/m2.
+6. Contraception:
+   - participants who can become pregnant use a highly effective method from screening to 12 weeks after last dose;
+   - participants with a partner who can become pregnant use condoms for the same period.
+7. Willing and able to give written informed consent.
+
+### 4.2 Exclusion
+
+1. Systemic sclerosis (ACR/EULAR 2013 criteria), morphoea involving > 10% of body surface area, or eosinophilia-myalgia syndrome.
+2. Eosinophil count > 5,000 cells/uL at screening, or a known hypereosinophilic syndrome.
+3. History of an L-tryptophan-containing supplement within 12 months.
+4. Active or latent infection:
+   - positive QuantiFERON-TB Gold Plus without completed prophylaxis;
+   - HBsAg positive, or HBcAb positive with detectable HBV DNA;
+   - HCV RNA positive;
+   - any serious infection requiring hospitalisation or intravenous antibiotics in the preceding 8 weeks.
+5. Laboratory values at screening outside these limits:
+
+| Parameter | Limit |
+|---|---|
+| Haemoglobin | < 9.5 g/dL |
+| Absolute neutrophil count | < 1.5 x 10^9/L |
+| Platelets | < 100 x 10^9/L |
+| ALT or AST | > 2.0 x ULN |
+| Total bilirubin | > 1.5 x ULN (unless Gilbert's) |
+| eGFR (CKD-EPI 2021) | < 45 mL/min/1.73 m2 |
+| Creatine kinase | > 3.0 x ULN |
+
+6. Prior exposure to a TYK2 or JAK inhibitor within 5 half-lives, or to rituximab within 6 months.
+7. Strong CYP3A4 inducers (e.g. rifampicin, carbamazepine) within 14 days or 5 half-lives, whichever is longer.
+8. QTcF > 450 ms (male) or > 470 ms (female) at screening, mean of triplicate ECG.
+9. Malignancy within 5 years, except adequately treated basal cell carcinoma or cervical carcinoma in situ.
+10. Pregnancy, breastfeeding, or plans to conceive during the study.
+
+## 5. Investigational product
+
+| Item | Vexaretinib | Placebo |
+|---|---|---|
+| Form | 10 mg film-coated tablet, pale yellow, round | Identical appearance |
+| Dose | 3 tablets (30 mg) once daily, morning, with or without food | 3 tablets |
+| Pack | Wallet of 28 tablets x 3, child-resistant | Identical |
+| Storage | 15 to 25 C, protect from moisture | Same |
+| Dose modification | 20 mg (2 tablets) for grade 3 laboratory event, once; no re-escalation | Matched |
+
+Dose interruption is permitted for up to 14 consecutive days. Permanent discontinuation is mandated for ALT > 5 x ULN, any grade 4 laboratory event, or confirmed opportunistic infection. See `§7.3` of the full protocol for the rules on re-challenge.
+
+## 6. Schedule of assessments
+
+`X` = performed; `(X)` = performed in a subset or when clinically indicated; `-` = not performed.
+
+| Assessment | Screen | W0 | W2 | W4 | W8 | W12 | W16 | W20 | W24 | W36 | W52 | W56 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Informed consent | X | - | - | - | - | - | - | - | - | - | - | - |
+| Eligibility review | X | X | - | - | - | - | - | - | - | - | - | - |
+| Randomisation | - | X | - | - | - | - | - | - | - | - | - | - |
+| Vital signs, weight | X | X | X | X | X | X | X | X | X | X | X | - |
+| Physical examination | X | X | X | X | X | X | X | X | X | X | X | - |
+| mRSS (two raters) | X | X | X | X | X | X | X | X | X | X | X | - |
+| 12-lead ECG (triplicate) | X | X | - | X | - | X | - | - | X | - | X | - |
+| MRI, 3T, both forearms | X | - | - | - | - | X | - | - | X | - | X | - |
+| Fascial biopsy | (X) | - | - | - | - | (X) | - | - | - | - | - | - |
+| Haematology | X | X | X | X | X | X | X | X | X | X | X | - |
+| Chemistry, lipids | X | X | X | X | X | X | X | X | X | X | X | - |
+| CK, aldolase | X | X | - | X | - | X | - | - | X | - | X | - |
+| QuantiFERON | X | - | - | - | - | - | - | - | - | - | X | - |
+| Serum CXCL10, IL-17A | - | X | - | X | - | X | - | - | X | - | X | - |
+| PK sparse sampling | - | - | X | X | X | - | - | - | X | - | - | - |
+| HAQ-DI, PROMIS PF 8b | - | X | - | X | X | X | - | - | X | X | X | - |
+| Pain NRS (diary) | - | daily | daily | daily | daily | daily | daily | daily | daily | - | - | - |
+| Pregnancy test (urine) | X | X | X | X | X | X | X | X | X | X | X | - |
+| AE and concomitant drugs | X | X | X | X | X | X | X | X | X | X | X | X |
+| Dispensing and accountability | - | X | X | X | X | X | X | X | X | X | - | - |
+
+### 6.1 Notes on the schedule
+
+- Screening visits may be split over two days; the 4-week window allows for ordering the MRI and biopsy slot.
+- **mRSS** is scored by two trained, blinded raters independently; the mean is used. A discrepancy of more than 3 points on a single visit triggers a joint re-examination.
+- PK sampling is sparse: pre-dose and 2 h post-dose at Weeks 2 and 4, pre-dose only at Weeks 8 and 24. Target is a population estimate of apparent clearance, CL/F, with a covariate model for weight and eGFR.
+- MRI is read centrally by a radiologist blinded to arm, using the fascial thickness protocol (axial T2 fat-saturated, 4 mm slices, 12 slices per compartment).
+
+## 7. Statistical considerations
+
+### 7.1 Sample size
+
+With 96 participants (64 vexaretinib, 32 placebo), a true remission rate of 45% versus 15%, a two-sided alpha of 0.10, and a continuity-corrected chi-square test, power is approximately 84%. A dropout rate of 12% is assumed and is built into the 96 total; thus, the evaluable set is expected to be 84 or more.
+
+Alpha 0.10 is used because this is a Phase 2 study designed to inform go / no-go rather than to confirm efficacy.
+
+### 7.2 Analysis populations
+
+- **ITT:** all randomised participants, analysed as randomised.
+- **mITT:** ITT participants who received at least one dose and have at least one post-baseline mRSS.
+- **Safety:** all who received at least one dose, analysed as treated.
+- **PK:** all in the safety set with at least one quantifiable concentration.
+
+### 7.3 Primary analysis
+
+The primary endpoint is analysed with a Cochran-Mantel-Haenszel test stratified by the two randomisation factors, with a risk difference and 90% Mantel-Haenszel confidence limits. Participants who withdraw, take rescue therapy, or miss the Week 24 visit are counted as non-responders. A sensitivity analysis uses multiple imputation (50 imputations, fully conditional specification, seed 20260117) under a missing-at-random assumption and a tipping-point analysis in which the response probability of missing placebo participants is varied from 0 to 0.5 in steps of 0.05.
+
+### 7.4 Interim analysis
+
+A single interim analysis for futility is planned when 48 participants have completed Week 12. An independent committee will see unblinded data. The futility boundary is a conditional power below 15% under the current trend. No early stopping for efficacy is allowed.
+
+## 8. Safety oversight
+
+1. An independent data monitoring committee (3 clinicians, 1 statistician) meets after the first 12 participants complete Week 4, then every 12 weeks.
+2. Adverse events of special interest:
+   - herpes zoster and other herpesvirus reactivation
+   - acne-like or folliculitic eruption (class effect of TYK2 inhibition)
+   - creatine kinase elevation >= 5 x ULN
+   - lipid shifts: LDL-C rise > 30% from baseline
+3. Stopping rules for the study: two or more cases of grade 4 hepatic injury (Hy's law criteria) attributed to the study drug; or three or more opportunistic infections within the first 40 participants.
+
+## 9. Ethics and governance
+
+The study will be conducted under the Declaration of Helsinki and ICH E6(R3). Each site obtains approval from its ethics committee before screening. Participants consent separately to the optional biopsy and to storage of residual serum for up to 10 years. Biobank access follows the committee in `docs/biobank-access.md`; data are pseudonymised at the site, and the key is held only by the site.
+
+## 10. Appendix: abbreviations
+
+| Abbreviation | Meaning |
+|---|---|
+| AE | adverse event |
+| CTCAE | Common Terminology Criteria for Adverse Events |
+| HAQ-DI | Health Assessment Questionnaire Disability Index |
+| mRSS | modified Rodnan skin score |
+| PROMIS | Patient-Reported Outcomes Measurement Information System |
+| ULN | upper limit of normal |
+
+For the draft informed-consent text see the [consent template](https://example.org/tarn-204/consent-v3.pdf); for the electronic case-report-form specification see the [eCRF guide](https://example.org/tarn-204/ecrf-spec.html).

@@ -1,0 +1,182 @@
+# Changelog
+
+All notable changes to `copperfield-sdk`, the client library for the Copperfield
+document service, are recorded here. The format follows the conventions of
+keeping a changelog, and the project uses semantic versioning: a major release
+may break the public API, a minor release adds features compatibly, and a patch
+release only fixes bugs.
+
+Dates are in `YYYY-MM-DD` form.
+
+## [Unreleased]
+
+### Added
+
+- `Client.documents.watch()` returns an async iterator of change events for a
+  folder, replacing the polling loop that most applications wrote by hand.
+- A `--dry-run` flag for `copperfield sync`, printing the operations that would
+  run without performing them.
+
+### Changed
+
+- The default request timeout moves from 30 seconds to 20. Long uploads are
+  unaffected because they use a separate, per-chunk timeout.
+
+## [4.2.1] - 2026-11-03
+
+### Fixed
+
+- Resumable uploads no longer restart from the beginning when the connection
+  drops during the final chunk. The client now asks the server for the committed
+  offset before retrying, which was documented behaviour that the code skipped.
+- `copperfield login` printed the access token to the terminal when `--verbose`
+  was set. It now prints only the last four characters. If you ran the command
+  with `--verbose` in a shared log, rotate that token.
+- A race in the thread-safe cache could return a stale folder listing for up to
+  one second after a rename. The cache entry is now invalidated before the
+  rename request is sent.
+
+### Security
+
+- Updated the bundled TLS certificate store. Versions 4.1.0 through 4.2.0
+  shipped a store that still trusted an intermediate certificate retired in
+  September. No exploit is known, but please upgrade.
+
+## [4.2.0] - 2026-10-12
+
+### Added
+
+- **Share links.** `client.shares.create(path, expires_in="7d", password=None)`
+  creates a link to a file or folder. Links can be listed, extended and revoked.
+- Support for Python 3.14. The wheels for 3.14 are built with the free-threaded
+  interpreter disabled; free-threaded builds are tracked in issue 918.
+- A `Retry-After` aware backoff for rate limited responses. The client sleeps for
+  the duration the server asks for, plus a small random offset, up to the
+  configured `max_retry_wait`.
+
+### Changed
+
+- `Document.size` is now an `int` for every file. It was previously `None` for
+  files still being processed, which led to a number of confusing
+  `TypeError` exceptions. A new boolean `Document.ready` tells you whether the
+  server has finished processing.
+- Error messages from the server now include the request identifier, so that you
+  can quote it to support.
+
+### Deprecated
+
+- `Client.upload_file()` is deprecated in favour of `Client.documents.upload()`.
+  The old name still works and emits a `DeprecationWarning`. It will be removed
+  in 5.0.
+
+### Fixed
+
+- Paths containing a literal percent sign were double-encoded on download.
+- `copperfield ls --json` emitted timestamps in local time without an offset. They
+  are now UTC with a trailing `Z`.
+
+## [4.1.2] - 2026-09-01
+
+### Fixed
+
+- Corrected a regression in 4.1.1 where listing a folder with more than 1,000
+  entries returned only the first page.
+- `Client.close()` now closes the underlying connection pool. Before, scripts that
+  created many clients leaked sockets until they exited.
+
+## [4.1.1] - 2026-08-18
+
+### Fixed
+
+- Importing the package no longer reads the user's configuration file; it is read
+  when the first client is created. This removes a surprising failure when the
+  file was unreadable and the user only wanted the version constant.
+
+## [4.1.0] - 2026-07-29
+
+### Added
+
+- Per-request `idempotency_key` arguments on every method that creates something.
+  Reusing a key returns the original result rather than a second copy.
+- `copperfield config show` prints the effective configuration and where each
+  value came from: file, environment variable, or default.
+
+### Changed
+
+- Minimum supported Python is now 3.10. Python 3.9 reached its end of life and
+  the dependency we use for HTTP no longer supports it.
+
+### Removed
+
+- The undocumented `copperfield.compat` module. Anything that imported it should
+  use the public names in `copperfield`.
+
+## [4.0.0] - 2026-05-14
+
+This release reworks the client around a single `Client` object. Most code needs
+a few lines changed; see the migration notes below.
+
+### Added
+
+- An asynchronous client, `AsyncClient`, with the same methods as `Client`.
+- Typed responses. Every method returns a dataclass instead of a dictionary, and
+  the package ships a `py.typed` marker.
+- Configuration through environment variables (`COPPERFIELD_TOKEN`,
+  `COPPERFIELD_BASE_URL`) in addition to the file.
+
+### Changed
+
+- **Breaking:** module-level functions such as `copperfield.upload()` were
+  removed. Create a `Client` and call its methods.
+- **Breaking:** exceptions now derive from `CopperfieldError`. The old
+  `APIException` name is gone.
+- **Breaking:** timestamps are timezone-aware `datetime` objects, not strings.
+
+### Migration notes
+
+Before:
+
+```python
+import copperfield
+
+copperfield.configure(token="abc")
+doc = copperfield.upload("report.pdf", folder="/finance")
+print(doc["id"], doc["created"])
+```
+
+After:
+
+```python
+from copperfield import Client
+
+client = Client(token="abc")
+doc = client.documents.upload("report.pdf", folder="/finance")
+print(doc.id, doc.created_at.isoformat())
+```
+
+If you catch exceptions, replace `except copperfield.APIException` with
+`except copperfield.CopperfieldError`, or catch a narrower class such as
+`NotFoundError` or `RateLimitError`.
+
+## [3.9.4] - 2026-02-20
+
+### Fixed
+
+- The 3.x line receives security and critical fixes only. This release repairs a
+  crash on Windows when a file name contained a trailing space.
+
+## Release policy
+
+| Line | Status             | Receives                      | End of support |
+|------|--------------------|-------------------------------|----------------|
+| 4.x  | Current            | Features, fixes, security     | -              |
+| 3.x  | Maintenance        | Critical and security fixes   | 2027-02-01     |
+| 2.x  | End of life        | Nothing                       | 2025-08-01     |
+
+[Unreleased]: https://git.copperfield.example/sdk/compare/v4.2.1...HEAD
+[4.2.1]: https://git.copperfield.example/sdk/compare/v4.2.0...v4.2.1
+[4.2.0]: https://git.copperfield.example/sdk/compare/v4.1.2...v4.2.0
+[4.1.2]: https://git.copperfield.example/sdk/compare/v4.1.1...v4.1.2
+[4.1.1]: https://git.copperfield.example/sdk/compare/v4.1.0...v4.1.1
+[4.1.0]: https://git.copperfield.example/sdk/compare/v4.0.0...v4.1.0
+[4.0.0]: https://git.copperfield.example/sdk/compare/v3.9.4...v4.0.0

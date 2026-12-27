@@ -1,0 +1,144 @@
+# The Vessel Reaches of Ostrenne
+
+*From the Compendium of the Lantern Archive, third revision. This article covers the political and agricultural history of the Ostrennic basin from the First Silting to the Concord of Salt. For the geography see [Ostrenne (region)](#); for the languages see [Kelvethic dialects](#).*
+
+> **Editorial note.** Dates follow the **Reckoning of Tides** (RT). Where two chroniclers disagree, both figures are given and the discrepancy is annotated.[^1]
+
+## Infobox
+
+| Field | Value |
+|---|---|
+| **Common name** | The Vessel Reaches |
+| **Formal name** | The Seven-Weired Commonwealth of Ostrenne |
+| **Capital** | Quillmouth (seasonal: Hethra-on-Stilts) |
+| **Population (peak, 612 RT)** | c. 1.4 million (disputed; see [Census of the Brine Clerks](#)) |
+| **Principal crops** | Marsh-barley, lacquer-reed, blue samphire, eel |
+| **Official language** | Kelvethic (court); Low Ostren (market) |
+| **Currency** | The *weir-mark*, divisible into 40 *pegs* |
+| **Government** | Elective guild-assembly under a hereditary Warden of Sluices |
+| **Dissolved** | 701 RT (Concord of Salt) |
+
+## 1. Origins: the First Silting (c. 1 to 140 RT)
+
+The basin of Ostrenne was not originally a basin. The chronicles of the **Marrow Monks of Ket** describe a high plain of grey clay, broken by a single braided river called the Vessa, which in the year the monks number as 1 RT burst a natural dam at the Gullet of Orm and drowned about nine hundred square leagues of grassland in a season.[^2] What followed is known as the *First Silting*: the river, finding no outlet, laid down a skin of fine silt that raised the floor of the drowned plain by roughly two fathoms in four generations.
+
+The earliest settlers were not farmers but **reed-wrights** of the tribe called the Ambrel, who built floating platforms of lacquer-reed bundled with eel-gut. Their social structure, reconstructed from the surviving *Tally-Poles of Ambrel*, rested on three ranks:
+
+1. **Pole-holders**, who owned the platforms.
+   - *First-pole* families (the founding eleven), whose names were carved into the platform keels.
+   - *Second-pole* families, admitted by marriage or by debt.
+2. **Gutters**, who prepared the eel-gut cords on which everything hung.
+   - Master Gutters, who could judge a cord's strength by taste.
+   - Apprentices, who were not permitted to speak while cutting.
+3. **Wades**, the landless, who walked the shallows and were paid in samphire.
+
+The Wades are of particular interest. They were forbidden to own boats, and so developed the stilted gait for which Ostrennic folk dances are still known, a lifting of the knee at each step, which began as a means of keeping the shin dry.
+
+### 1.1 The weir revolution
+
+Around 88 RT a Gutter named **Perrin Askwith-Doe** discovered that a V-shaped fence of reed driven into the silt could herd eels into a central trap, producing a harvest forty times the hand-netting yield. This device, the *weir*, spread across the basin in two generations. Because a weir required many hands and fixed ground, it forced the Ambrel to stop floating and begin settling. The word *weir* became the basic unit of Ostrennic property: a family did not own land, it owned *a weir and its water*, which might shift several hundred paces after a storm, and the law of **ambulatory title** (see below) evolved to cope.
+
+## 2. The Seven Weirs and their Wardens (140 to 380 RT)
+
+By the middle of the second century the basin was divided among seven great weir-systems. The conventional list, from east to west:
+
+| Weir | Seat | Specialty | Emblem |
+|---|---|---|---|
+| Orm | Gullet-on-the-Rim | Sluice-keeping | A black key on blue |
+| Hethra | Hethra-on-Stilts | Samphire, salt | Three white stilts |
+| Quill | Quillmouth | Trade, scribes | A reed pen crossed with a fish |
+| Brae | Little Brae | Barley | A sheaf bound with a cord |
+| Tolliver | Tolliver's Shelf | Lacquer | A dripping brush |
+| Sennet | Sennet-under-Hill | Eel-smoking | A grey curl of smoke |
+| Marrowby | Marrowby Cross | Monastic holdings | A closed book |
+
+The **Warden of Sluices**, an office created in 151 RT after the catastrophic Spring Without Gates, held authority over the Gullet of Orm, which alone controlled the level of the whole basin. The Warden was always drawn from the Orm weir and the post was hereditary, which made it, as the Quill chronicler **Dame Rosalind Fenwick-Aguirre** put it, "the only crown in the world that can be drowned by its own subjects, and has been."[^3]
+
+### 2.1 Ambulatory title
+
+When a storm moved a weir, its owner kept title to *the water* but not to *the ground under it*. This led to the famous case of **Brae v. Tolliver (294 RT)**, in which a barley field migrated, over a single winter, across a lacquer orchard and was ruled by the Warden to be "a guest of the orchard, subject to harvest by the host." The principle of the guest-field was applied for the next four hundred years and is still cited, with some embarrassment, in modern drainage law.
+
+## 3. The Brine Clerks and the Census (380 to 612 RT)
+
+Under the Quill scribes the Commonwealth developed a bureaucracy of unusual density. The **Brine Clerks**, so named for the salt they used to preserve their parchment against the damp, kept the following registers:
+
+- The *Register of Weirs* (location and drift of every weir, updated each spring).
+- The *Book of Pegs* (all debts under one weir-mark).
+- The *Census* of the population, taken every seventeen years.
+  - 396 RT: first full census, counting 410,000.
+  - 413 RT: second census, counting 506,000.
+  - 612 RT: final census, counting 1,396,000 according to the Clerks, but "about nine hundred thousand and a fair number of ghosts" according to the contemporary traveller **Yusuf al-Teramis**.[^4]
+
+The census numbers are almost certainly inflated. The Clerks were paid per head counted in the settlement they audited, and the Ostrennic custom of *paper cousins* (adopting a stranger into a family for tax purposes) added thousands of nominal residents who never existed.
+
+### 3.1 Notable institutions
+
+| Institution | Founded | Function |
+|---|---|---|
+| The Lantern Archive | 402 RT | Preservation of the chronicles |
+| The Court of Low Water | 331 RT | Settling ambulatory disputes during drought |
+| The Guild of Stilt-Makers | 220 RT | Regulating the height of public stilts |
+| The Order of the Open Sluice | 455 RT | A monastic order that opposed dams |
+
+The Guild of Stilt-Makers deserves a word. By law a stilt could be no higher than the wearer's own hip unless the wearer held a *Licence of Elevation*, issued by the Guild after a test (walking a plank across a pond carrying a full bucket). Higher stilts conferred legal precedence in a narrow street: the taller person might not be made to yield. A contemporary satirist, **Brother Hobart Lunn**, observed that the Commonwealth was "governed by the height of its footwear and the depth of its mud."
+
+## 4. The Long Drought and the Turn (612 to 690 RT)
+
+The great turn in Ostrennic history came with the **Drought of Eleven Winters** (618 to 629 RT), when the headwaters of the Vessa failed. The basin contracted. Weirs stranded on dry silt. The Warden of Sluices, **Orsolya Delacroix-Vane**, ordered the Gullet of Orm closed to preserve what remained, and the lower weirs (Sennet, Marrowby, Tolliver) found themselves without water while the upper weirs held it.
+
+The consequences, in the sequence recorded by the Lantern Archive:
+
+1. **619 RT.** The Sennet weir files the first of 214 petitions to the Court of Low Water.
+2. **621 RT.** The Court, unable to rule against its own Warden, rules in favour of "the principle of patience."
+3. **623 RT.** The Order of the Open Sluice breaks the seal on the Gullet at night. Eleven monks drown in the resulting surge.
+4. **624 RT.** The Warden has the surviving monks hanged from the stilts of the public jetty at Gullet-on-the-Rim. Contemporary accounts describe the jetty as "bearing fruit."
+5. **627 RT.** Lacquer growers of Tolliver begin selling their orchards to Quill speculators for samphire, then for rope, then for nothing.
+6. **629 RT.** The rains return. The Vessa floods. The Gullet, damaged by the monks, partially collapses.
+
+### 4.1 The Salt Heresy
+
+During the drought a doctrine arose among the stranded Sennet eel-smokers: that the water had not failed but *withdrawn*, in anger at the weirs, and that the only reconciliation was to *salt the fields* and so return the basin to the sea. The **Salt Heresy** was condemned by the Marrowby monks but spread widely, and in 641 RT a faction led by a smoker named **Ottoline Brae-Hallam** salted the barley of the eastern weirs. Within three years the Brae weir had lost two thirds of its harvest.[^5]
+
+## 5. The Concord of Salt (690 to 701 RT)
+
+By 690 RT the Commonwealth was effectively insolvent. The *weir-mark* had fallen to a fifth of its former value, and the peg, once a hearty coin, was in many districts replaced with eel-bones carved with a clerk's signature. In 697 RT delegates of the six remaining weirs met in the salt-hall of Hethra to negotiate what the Archive calls *the Concord*.
+
+The terms, as preserved in the *Hethra Fragment*:
+
+- The office of Warden of Sluices is abolished.
+- The Gullet of Orm to be administered by a **council of nine**, three from Orm and two each from Quill and Hethra.
+- All ambulatory title to be reduced to *fixed* title, by survey, within five years.
+  - Weirs to be given *anchors*: carved stone pillars, one at each corner.
+  - Disputes about drift to be settled by *the nearest living witness*.
+- The Guild of Stilt-Makers to be dissolved, "its elevations being abolished."
+- The Salt Heresy to be neither condemned nor encouraged.
+
+```
+CONCORD OF SALT, article 9 (reconstructed)
+  "Let no man own the water that he cannot name,
+   nor name the water that he has not drunk."
+```
+
+The Concord was signed in the autumn of 701 RT. The Commonwealth ceased to exist as a legal entity; its successor, the **Council of the Nine Anchors**, ruled the basin for a further two centuries.
+
+## 6. Legacy
+
+The Ostrennic legal tradition is still studied for its handling of mobile property. Modern *anchored title* in the Kelvethic successor states derives directly from the Concord, and the term *to be anchored* remains an idiom for settling down, usually used ironically. In popular culture, the Stilt Dance is performed at harvest festivals; the "Dance of the Eleven" commemorates the drowned monks and is accompanied by a drum made from an eel-skin stretched over an empty barrel.
+
+A fragment of the Warden's seal, a black key on blue, was found in 1204 of the modern era in a silt layer at Gullet-on-the-Rim and is now in the possession of the [Lantern Archive](#).
+
+## Footnotes
+
+[^1]: The Reckoning of Tides counts years from the First Silting, but the monks of Ket began their count one year earlier than the Quill scribes, producing a persistent offset of one year in sources from the western weirs. In this article, all dates are given in the Quill count.
+[^2]: The Gullet of Orm was originally called *Orm's Throat* by the Ambrel. The name was softened in the sixth century by court decree.
+[^3]: Fenwick-Aguirre's *Letters from a Damp Seat* (c. 450 RT) is the principal source for the internal politics of the Quill weir.
+[^4]: Al-Teramis' account is preserved only in a Low Ostren paraphrase of the original; he may not have said "ghosts."
+[^5]: Brae-Hallam was tried in absentia in 645 RT and sentenced to be "kept dry for the term of her natural life," an obscure punishment whose meaning is debated.
+
+## See also
+
+- [The Warden's Seal](#)
+- [Lacquer-reed cultivation](#)
+- [Eel-gut cord, strength grades](#)
+- [Stilted gait in Ostrennic dance](#)
+- [Comparative ambulatory title law](#)

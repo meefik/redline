@@ -1,0 +1,197 @@
+# QRP/2: Quiescent Relay Protocol, version 2
+
+**Status:** Draft 7, intended for the `tern-wg` working group
+**Editors:** M. Okonkwo-Lindqvist, S. Brzezinski
+**Replaces:** QRP/1 (draft 3 only; no deployed implementations of draft 1 or 2 are known)
+
+## 1. Scope
+
+QRP/2 moves small, ordered, acknowledged records between a **leaf** (typically a battery-backed sensor or actuator) and a **relay** (a mains-powered concentrator) over a lossy link whose maximum frame is 255 bytes. It is designed for links where the leaf sleeps for most of its life and wakes on its own schedule, so the relay can never initiate contact.
+
+Things this document does not specify:
+
+- Radio framing below the 255-byte payload (see the PHY profile in [Appendix C](#appendix-c-phy-profile)).
+- Key provisioning. QRP/2 assumes both sides already hold a 128-bit session secret.
+- Anything about the contents of `DATA` records beyond their length and sequence number.
+
+### 1.1 Terminology
+
+The words MUST, SHOULD and MAY carry their usual weight. In addition:
+
+| Term | Meaning |
+|---|---|
+| **leaf** | The sleeping endpoint; the only side that opens a session. |
+| **relay** | The always-listening endpoint. |
+| **epoch** | A 16-bit counter, incremented by the leaf on each wake-up that begins a new session. |
+| **window** | The interval after a leaf transmits, during which it listens for a reply; default 38 ms. |
+| **tick** | One unit of the leaf's sleep timer; 1 tick = 1.953125 ms (a 512 Hz crystal). |
+| **record** | An application payload of 1 to 192 bytes carried in a `DATA` message. |
+
+## 2. Message formats
+
+All multi-byte fields are big-endian. Every frame begins with the same 4-byte header, followed by a type-specific body, followed by a 2-byte checksum computed over header and body.
+
+### 2.1 Common header
+
+```
+ 0               1               2               3
+ 0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7
++-------+-------+---------------+-------------------------------+
+| Ver=2 | Flags |     Type      |            Epoch              |
++-------+-------+---------------+-------------------------------+
+```
+
+- `Ver` (4 bits): MUST be `0x2`.
+- `Flags` (4 bits): bit 3 is `RTX` (retransmission), bit 2 is `MORE` (leaf has further records queued), bits 1 and 0 are reserved and MUST be zero on send and ignored on receipt.
+- `Type` (8 bits): see the table below.
+- `Epoch` (16 bits): the session epoch.
+
+| Type | Name | Direction | Body length |
+|---|---|---|---|
+| `0x01` | `HELLO` | leaf to relay | 10 |
+| `0x02` | `WELCOME` | relay to leaf | 12 |
+| `0x10` | `DATA` | leaf to relay | 3 + n |
+| `0x11` | `ACK` | relay to leaf | 4 |
+| `0x12` | `NAK` | relay to leaf | 5 |
+| `0x20` | `SLEEP` | leaf to relay | 2 |
+| `0x21` | `SLEEPOK` | relay to leaf | 0 |
+| `0x7E` | `PING` | either | 4 |
+| `0x7F` | `ERR` | relay to leaf | 3 |
+
+### 2.2 HELLO
+
+```
++----------------+----------------+----------------+
+|  Leaf ID (6 bytes, EUI-48)                       |
++----------------+----------------+----------------+
+|  Last-acked seq (2 bytes)       | Battery (1)    |
++----------------+----------------+----------------+
+| Wake cause (1) |
++----------------+
+```
+
+`Leaf ID` identifies the node. `Last-acked seq` is the highest `DATA` sequence number the leaf believes the relay has acknowledged; the relay uses it to detect a leaf that lost its state across a brownout. `Battery` is in units of 20 mV above 2.00 V, saturating at 255 (that is, 7.1 V). `Wake cause` is `0x00` for timer, `0x01` for external pin, `0x02` for brownout recovery, `0x03` for watchdog.
+
+### 2.3 WELCOME
+
+The body carries a 4-byte relay clock (seconds since 2024-01-01T00:00:00Z, wrapping in 2160), a 2-byte **grant** (the number of records the relay will accept in this session, 1 to 64), a 2-byte **next-wake hint** in ticks, and a 4-byte reserved field. The next-wake hint is advisory: a leaf MAY ignore it if its own schedule demands. A hint of `0xFFFF` means "no preference."
+
+### 2.4 DATA, ACK and NAK
+
+`DATA` body: a 2-byte sequence number, a 1-byte length `n` (1 to 192), then `n` bytes of record. Sequence numbers start at 1 for each leaf and increase by one per record, wrapping from 65535 to 1. Zero is never a valid sequence number.
+
+`ACK` body: the 2-byte sequence number of the highest in-order record received, followed by a 2-byte **credit** giving the number of additional records the relay will take before the next `ACK`. A single `ACK` MAY cover several records; the leaf MUST treat it as cumulative.
+
+`NAK` body: the 2-byte sequence number the relay was expecting, a 1-byte reason code (see [Section 5](#5-error-codes)), and a 2-byte retry-after in ticks. A `NAK` does not discard any state; the leaf resends from the sequence number named in the body.
+
+### 2.5 Checksum
+
+The final 2 bytes of every frame are CRC-16/GENIBUS (polynomial `0x1021`, initial value `0xFFFF`, no reflection, final XOR `0xFFFF`), computed over every byte of the frame that precedes it. A frame with a bad checksum MUST be dropped silently. No `NAK` is sent, because a corrupted header cannot be trusted to name a sender.
+
+## 3. Session state machine
+
+The leaf and the relay each keep a small state machine per session. The relay keeps one per leaf ID; the leaf keeps exactly one.
+
+### 3.1 Leaf states
+
+| State | Entered when | Leaves when | Timer |
+|---|---|---|---|
+| `ASLEEP` | `SLEEPOK` received, or boot | wake timer expires | sleep timer |
+| `OPENING` | `HELLO` sent | `WELCOME` received, or window expires | window (38 ms) |
+| `ACTIVE` | `WELCOME` received | `ACK` for last queued record, or `ERR` | 3 x window per `DATA` |
+| `CLOSING` | `SLEEP` sent | `SLEEPOK` received, or window expires | window |
+| `FAULT` | three consecutive window expiries in `OPENING` | back-off timer expires | back-off, see 3.3 |
+
+### 3.2 Relay states
+
+| State | Entered when | Leaves when |
+|---|---|---|
+| `IDLE` | no session for this leaf | `HELLO` with epoch greater than last-seen |
+| `SERVING` | `WELCOME` sent | `SLEEP` received, or 4 s inactivity |
+| `STALE` | inactivity timeout | `HELLO` with any epoch |
+
+An epoch comparison uses serial-number arithmetic over 16 bits: epoch A is greater than B when `(A - B) mod 65536` lies in 1..32767. A relay MUST reject, with `ERR` code `0x05`, a `HELLO` whose epoch is not greater than the one it holds for the leaf, unless the relay is in `STALE`, in which case any epoch is accepted. This lets a leaf that lost its counter in a brownout rejoin after the relay has timed it out, without letting a replayed old `HELLO` restart a live session.
+
+### 3.3 Back-off
+
+A leaf in `FAULT` MUST wait before trying again. The wait, in ticks, is `min(30720, 64 * 2^k) + j`, where `k` is the number of consecutive failed sessions (starting at 0) and `j` is a uniform random value in `[0, 63]`. At `k = 9` the base wait is therefore 30,720 ticks, which is 60 seconds exactly; the cap then holds. A successful `WELCOME` resets `k` to zero.
+
+## 4. Retransmission and ordering
+
+A leaf sends up to `grant` records, no more than `credit` outstanding at a time. If no `ACK` covers a record within 3 windows (114 ms at defaults), the leaf resends it with `RTX` set. A leaf MUST NOT resend the same record more than 5 times within one session; on the sixth expiry it sends `SLEEP` with reason `0x03` and abandons the session, leaving the record in its queue.
+
+The relay MUST deliver records to the application in sequence order. A record whose sequence number is greater than expected is held for at most 2 windows; if the gap is not filled, the relay sends `NAK` naming the expected number, and discards the held record, which the leaf will resend.
+
+A duplicate (sequence number less than or equal to the last delivered) MUST be acknowledged but not delivered a second time.
+
+### 4.1 Worked exchange
+
+A leaf with epoch `0x01A4` wakes with three records queued, sequence numbers 812, 813, 814. The second `DATA` frame is lost.
+
+```
+t=0 ms    leaf  -> relay  HELLO  epoch=01A4 id=02:1c:7f:00:3d:b9 last=811 batt=0x5A cause=00
+t=6 ms    relay -> leaf   WELCOME epoch=01A4 clock=0x0361C2A0 grant=16 hint=0x0E10
+t=9 ms    leaf  -> relay  DATA seq=812 len=18
+t=12 ms   leaf  -> relay  DATA seq=813 len=18      (lost)
+t=15 ms   leaf  -> relay  DATA seq=814 len=11 MORE=0
+t=19 ms   relay -> leaf   ACK  seq=812 credit=15
+t=57 ms   relay           814 held, gap at 813, window 2 expires
+t=57 ms   relay -> leaf   NAK  expect=813 reason=0x02 retry=2
+t=61 ms   leaf  -> relay  DATA seq=813 len=18 RTX=1
+t=62 ms   leaf  -> relay  DATA seq=814 len=11 RTX=1
+t=67 ms   relay -> leaf   ACK  seq=814 credit=13
+t=68 ms   leaf  -> relay  SLEEP  reason=0x00
+t=72 ms   relay -> leaf   SLEEPOK
+```
+
+Note that the leaf resends 814 even though the relay held it: the relay discarded it on the `NAK`, and the leaf has no way to know otherwise.
+
+## 5. Error codes
+
+| Code | Name | Carried in | Meaning | Leaf action |
+|---|---|---|---|---|
+| `0x01` | `E_UNKNOWN_LEAF` | `ERR` | Leaf ID is not in the relay's provisioning table | enter `FAULT`, do not retry before 1 hour |
+| `0x02` | `E_GAP` | `NAK` | Sequence gap | resend from named seq |
+| `0x03` | `E_GIVEUP` | `SLEEP` | Leaf exhausted retries | none; informational |
+| `0x04` | `E_CREDIT` | `NAK` | Leaf sent beyond credit | wait `retry-after`, resend |
+| `0x05` | `E_EPOCH` | `ERR` | Epoch not greater than stored | increment epoch by 1 and retry once |
+| `0x06` | `E_LENGTH` | `NAK` | `n` is 0 or above 192, or does not match frame size | drop record, resend next |
+| `0x07` | `E_BUSY` | `ERR` | Relay has no free session slots | back off per 3.3 |
+| `0x08` | `E_CLOCK` | `ERR` | Relay clock not yet set | retry in 10 s |
+| `0xF0` | `E_INTERNAL` | `ERR` | Relay fault | back off per 3.3 |
+
+Unknown codes below `0xF0` MUST be treated by the leaf as `E_BUSY`.
+
+### 5.1 Session slot limits
+
+A relay MUST support at least 64 concurrent sessions and SHOULD support 512. On exhaustion it first evicts `STALE` entries, oldest first, and only then returns `E_BUSY`.
+
+## 6. Security considerations
+
+The 2-byte checksum is for corruption, not authentication. Deployments that require authentication MUST wrap each frame in the AEAD described in [QRP/2-SEC](https://example.invalid/tern-wg/qrp2-sec-draft2), which consumes 12 bytes of the 255-byte limit and so reduces the maximum record to 180 bytes. The epoch doubles as a nonce component in that profile; it MUST NOT be reused with the same key, which is why `E_EPOCH` requires incrementing rather than adopting a relay-supplied value.
+
+An attacker who can hear the link learns leaf IDs and wake times. That is a known and accepted exposure in this profile; implementers who need to hide it should use short-lived pseudonymous IDs, which are out of scope.
+
+## Appendix A: Reference timing
+
+| Quantity | Default | Allowed range |
+|---|---|---|
+| Window | 38 ms | 20 to 120 ms |
+| `DATA` retransmit timeout | 3 windows | 2 to 6 windows |
+| Relay inactivity timeout | 4 s | 2 to 30 s |
+| Maximum retries per record | 5 | 1 to 9 |
+| Back-off cap | 30,720 ticks | 7,680 to 61,440 ticks |
+
+## Appendix B: Test vectors
+
+CRC-16/GENIBUS over the ASCII bytes of `123456789` is `0xD64E`. A minimal `SLEEPOK` frame for epoch `0x0001` is the six bytes `21 00 21 00 01 xx` where the type nibble layout places `Ver=2, Flags=0` in the first byte as `0x20`, so the full frame reads:
+
+```
+20 21 00 01 <crc-hi> <crc-lo>
+```
+
+and an implementation MUST produce a checksum of `0x6A3D` for it. (Implementers who obtain a different value are almost certainly applying the reflection used by the closely related X-25 variant.)
+
+## Appendix C: PHY profile
+
+Informational. The reference PHY is a 2-GFSK link at 868.3 MHz with 50 kbit/s and 25 kHz deviation, preamble of 5 bytes, a 2-byte sync word `0x7A4C`, and a length byte preceding the frame. Under this profile a 255-byte frame occupies 41 ms on air plus about 1.4 ms of preamble and sync; the default window of 38 ms is therefore shorter than a maximum-length frame, and a relay that replies with a full-length `PING` will not be heard. Implementers MUST NOT send frames longer than 120 bytes from the relay side when the window is at its default.

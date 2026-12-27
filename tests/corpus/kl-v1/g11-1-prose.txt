@@ -1,0 +1,89 @@
+Marrow Bank Mobile: Findings from the Autumn Usability and Diary Study
+
+Prepared by the Customer Insight group, Halvorsen Quay Savings Cooperative. Fieldwork ran from 9 September to 24 October. Draft 3, circulated to the product leads of Payments, Onboarding and Cards.
+
+Why we ran this
+
+Marrow went live in the spring with a promise that was easy to say and hard to keep: a bank account you could understand in the time it takes a kettle to boil. Six months later the app has 212,000 active users, a 4.4 rating on one store and a 3.1 on the other, and a support queue in which one phrase appears more than any other. The phrase is "where did my money go." It is rarely a complaint about money actually missing. In the 400 tickets we hand-read, 371 were about money that was pending, reserved, held, or sitting in a place the customer did not know existed. This study set out to find out why a ledger that is correct to the cent feels, to the people holding it, like a trick.
+
+We recruited 31 participants for moderated sessions, which lasted between fifty and seventy minutes, and 24 of them kept a seven-day diary through a messaging channel, sending us screenshots and voice notes whenever the app made them feel something. Participants ranged from nineteen to seventy-four. Eleven were on Android devices older than three years. Four used the app only through a screen reader. Two were sole traders whose business and personal money share one account, which the app does not officially support and which therefore taught us more than any other pair of people.
+
+Participants are identified by a letter and number. Where we quote them, we have trimmed filler words but changed nothing else.
+
+The shape of a first week
+
+Almost everyone opened the app for the first time in a state of mild suspicion, and almost nobody reported a delighted moment during the first three days. What they reported instead was a series of small verifications. P07, a night-shift pharmacist of thirty-eight, described it as "checking a new colleague's work. You don't assume they're wrong. You just don't sign anything yet." He transferred four pounds to himself from his old bank on day one, watched it arrive, and then did the same on day two with eleven pounds and forty pence, because he wanted to see whether the app would round it. It did not. He told us this with the satisfaction of a man who had expected a disappointment and been denied it.
+
+The verifying behaviour matters because it sets up the thing that goes wrong later. Trust in the first week is built from exact matches: the balance on the screen equals the balance he expected. Trust in the second and third week is spent on cases where the balance on the screen equals something the person did not expect, and in those cases our explanation is the only thing standing between a customer and a phone call.
+
+Finding one: "Available" is a word we use and nobody else does
+
+The home screen shows two figures, a large one labelled Available and a smaller grey one labelled Balance. We chose the labels because they match how card networks talk. Of 31 participants, 22 could not say, when asked in the first ten minutes, how the two differed. Nine of them said the large number was "what I actually have" and the small one was "what the bank thinks I have," which is nearly the reverse of the truth.
+
+P19, a student of nineteen, was more precise than we were. "Available sounds like it's available to someone. Like it's on offer. If you'd put 'Yours to spend' I'd have got it in one go." We had tested that exact phrase in a survey in March, where it lost to Available by six points, because the survey respondents were shown a static mock-up and not a live account with a reservation sitting on it. A label that tests well on a clean screenshot can fail on a screen with a petrol-station hold on it.
+
+The petrol-station hold deserves its own paragraph, because it came up in 17 diaries. A pump places a hold of up to a hundred pounds, the customer spends thirty-one, and for between one and five days the large number is seventy pounds lower than the customer believes it should be. Marrow shows the hold as a faint line labelled Reserved with a small padlock. Not one participant spontaneously described this line as a hold. P23 called it "the ghost row." P04 thought it was a pending refund. P12, who works in a garage, knew exactly what it was and was irritated that the app was not louder about it. "I don't need a padlock. I need it to say 'this will drop off on Thursday, probably.'"
+
+Finding two: Confirmation screens are read as endings, not as questions
+
+When the app asks a person to confirm a payment, it shows a summary card with the amount, the payee, the reference, and a button reading Send £240.00. In sessions, we asked participants to make a payment to a fictional landlord and then asked them to tell us what the screen was asking. Fourteen of 31 said some version of "it's telling me what happened." They had read the summary as a receipt. Their thumbs were already moving toward the button because the visual language of the card, a tick in a green circle at the top, said done.
+
+We put that green tick there. It was in the design file for the post-payment screen and was reused on the confirmation card to save an afternoon. Nobody on the team remembers deciding it was a good idea.
+
+The consequence was visible on day five of P26's diary, where she sent us a screenshot with a single line. "Paid my dentist twice. Think I pressed it at the tick and then again at the other tick." The two ticks, one before and one after, are identical in size and colour. She was reimbursed within a day, which she acknowledged, but she added a voice note ending in a long pause and the words, "I wasn't angry. I was embarrassed, and it was the app that made me embarrassed."
+
+Finding three: Sole traders live in the gaps
+
+Our two sole traders, P14 (a piano tuner) and P29 (who restores bicycle wheels and sells them at weekend markets), have no business account at Marrow. Both use the personal current account and maintain, in P14's words, "a mental partition." P14 keeps a notebook with a column headed M for money that belongs to the taxman, and he reconciles by hand each Sunday evening against the transaction list. He asked, quite seriously, whether we could let him colour-code a transaction. We told him we were exploring tags. He said tags would be fine as long as they were not alphabetical, because "the order I think of them in is the order of how scared I am of them."
+
+P29 does something odder. She sends herself small amounts with a reference that is a code, like T-47 or W-12, standing for tax and wheels, so that the transaction list becomes a ledger of her own devising. This has a side effect we had not expected: the app's search matches on reference, so she has accidentally built a filing system. She was proud of it and slightly worried it was against the rules.
+
+What these two taught the wider team is that a surprising number of users already treat the transaction list as the primary object in the app and the balance as a footnote. Our design inverts that. The balance is huge and the list sits below the fold on small screens, and in the Android devices we handed to participants with 5.5-inch displays, the first transaction was cut off by the navigation bar. P14 scrolled instantly and without comment. P41, who was not a study participant but happened to be a friend of the facilitator and tried the app for ten minutes, said it was "like a shop with the window blacked out."
+
+Finding four: Screen-reader participants were fast until they weren't
+
+Four participants used VoiceOver or TalkBack. Three were experienced, one was recently blind and still building habits. The experienced ones moved through the account list at a rate that made the facilitator's note-taking visibly difficult, and every one of them stalled at the same place: the payment amount field, which reads aloud as "text field, zero point zero zero" and gives no hint that the decimal point is part of the formatting and not something to be typed.
+
+P11, who has used screen readers for twenty-two years, typed 2, 4, 0, then a full stop, then 0, 0 into the field and heard the app announce two thousand four hundred pounds. She laughed, since it was a test account. Then she said, flatly, "Somebody has done this to a real person." We know that somebody. The input mask was written in a hurry before the beta and a ticket to fix it has been open, at priority three, for four months.
+
+There is a smaller finding hidden in the same session. When a transfer succeeds, the app shows a toast that disappears after 2.5 seconds. For a sighted person this is fine. TalkBack announces toasts inconsistently depending on the focus state, and in two of four attempts P11 never heard it. She waited, then went to the transaction list and found the payment there, which she described as "reading the minutes of a meeting I was supposed to be in."
+
+Finding five: The phrase "Instant" over-promises in a way nobody minded until it mattered
+
+Faster Payments between two UK banks are typically instant but are not always. We label the option Instant, with a small lightning icon. Twelve participants had at some point in their lives experienced a payment taking longer than they had been told, and these twelve were the only ones who looked at the label with any scepticism. The other nineteen read Instant as a contract.
+
+P03, a retired surveyor of seventy-one, told us about a house deposit that spent four hours in transit on a Friday afternoon in 2019, with the solicitor phoning every twenty minutes. He no longer believes the word. In his session he chose the standard option, labelled Up to 2 hours, over Instant, for a forty-pound transfer to his grandson, and when we asked why, he said, "Because I'd rather be pleasantly surprised than technically wronged." He was delighted when it arrived within a minute.
+
+This reveals an asymmetry that the roadmap currently ignores. Over-promising has an expensive tail, a single failure that destroys faith in the label, while under-promising has a cheap and even charming tail. We found no participant who was upset by early arrival.
+
+What the diaries added
+
+The diaries surfaced something the sessions could not: emotion at the wrong time of day. We had assumed people check their balance in daylight, in the course of purchases. Fully a third of diary entries were timestamped between 23:00 and 02:00, and these entries were different in kind. They were not transactions. They were looks. P22, a new mother, sent us a screenshot taken at 01:47 of a balance of £1,208.16 with the caption "just checking it's still there." Nothing had changed since the afternoon. The app has no feature for people who want to be told that nothing has changed.
+
+Three participants asked, independently and in nearly identical words, whether the app could send a message saying "no activity today." We discussed this in the team meeting and the room split. One view held that notifications of nothing are spam. The other, which I find harder to dismiss, was that the customers are describing a form of comfort, and that a bank is one of the few institutions people look at in the dark.
+
+Other, smaller observations
+
+The word "Payee" was understood by 26 of 31. The four who did not were all under twenty-five. Two of them guessed it was a person who pays you.
+
+The faces on the card-freeze toggle are drawn as a snowflake. Eight participants thought it meant "cold" in the sense of a card that is inactive in cold weather, and one thought it was a seasonal promotion. Nobody has ever failed to freeze a card, as far as we can tell, but we saw hesitation of more than six seconds on average before the toggle was touched, which seems long for an action designed to be done in panic.
+
+Haptic feedback on a successful payment was mentioned unprompted by seven people, always favourably, and always in the language of a physical object. P17 said it felt "like a till drawer closing."
+
+Participants over sixty-five were less likely to enable biometric login and more likely to keep the app open between uses, which defeats several of our timeout assumptions. P03 leaves the app in the foreground on a kitchen tablet from breakfast to supper, switching to it, he said, "the way you'd glance at a clock."
+
+Recommendations, in order of what we would do first
+
+Rewrite the home figures. Replace Available with a phrase that names the owner, test two candidates on live accounts with a reservation present, and give the Reserved row a sentence that includes an expected release day.
+
+Break the visual link between confirmation and completion. The green tick should appear only after money has left. The confirmation card should use a different shape, perhaps a question mark in an outline, and the button should lose its price and gain a verb that does not look like a receipt.
+
+Fix the amount field for assistive technology and promote the open ticket from priority three to the next release. Replace the toast with an announcement that persists in the accessibility tree for at least ten seconds.
+
+Let the transaction list rise. On displays under 6 inches, shrink the balance block by a third and let the first two transactions show above the navigation bar.
+
+Add a quiet nightly reassurance as an opt-in, and measure whether it reduces the 23:00 to 02:00 openings or merely feeds them.
+
+A note on what we did not find
+
+We expected, going in, that fees would feature. They did not. Not one of the 31 participants mentioned a charge, an overdraft, or an exchange rate without being asked, and when asked, none said Marrow was expensive. The feelings in the diary were about legibility, not cost. Whoever builds the next version should resist the temptation to optimise what customers did not complain about. P07, the pharmacist, put it in a way that the facilitator wrote on a sticky note and attached to the wall of the product room, where it still is: "I don't mind what it costs me. I mind not being able to tell what it did."

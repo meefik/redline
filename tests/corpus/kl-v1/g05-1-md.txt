@@ -1,0 +1,160 @@
+# Q3 FY26 Metrics Review: Larkspur Billing
+
+Prepared by the Revenue Operations group for the 14 November 2026 leadership session. Figures are in US dollars unless stated. Fiscal Q3 covers 1 July to 30 September 2026. Source of record: the `rev_ledger_v7` warehouse snapshot taken 9 October 2026, 06:00 UTC. Where this document and the finance close package disagree, the close package wins; known differences are listed in the [reconciliation notes](#reconciliation-notes).
+
+## 1. Headline numbers
+
+| Metric | Q3 FY26 | Q2 FY26 | Q3 FY25 | QoQ | YoY |
+|---|---:|---:|---:|---:|---:|
+| Recognised revenue | $58.42M | $55.17M | $46.93M | +5.9% | +24.5% |
+| Ending ARR | $241.8M | $229.6M | $187.4M | +5.3% | +29.0% |
+| Net new ARR | $12.2M | $10.9M | $9.6M | +11.9% | +27.1% |
+| Gross margin | 74.8% | 74.1% | 71.6% | +0.7 pt | +3.2 pt |
+| Customers (paying) | 9,184 | 8,861 | 7,402 | +3.6% | +24.1% |
+| Net revenue retention | 112.4% | 111.0% | 108.3% | +1.4 pt | +4.1 pt |
+| Gross revenue retention | 91.7% | 92.3% | 90.1% | -0.6 pt | +1.6 pt |
+| Blended CAC payback | 19.6 mo | 18.2 mo | 21.9 mo | +1.4 mo | -2.3 mo |
+
+Three things stand out. Revenue grew more slowly than ARR in the quarter because roughly $2.1M of annual contracts signed in the last nine days of September start billing in October. Gross revenue retention slipped for the first time in four quarters, and almost all of the slip came from one cohort (see section 3). CAC payback lengthened, which we expected: the new outbound team in Lisbon had 11 ramping reps for the whole of the quarter.
+
+## 2. Revenue by region
+
+All regions report in dollars at the planning rates (EUR 1.08, GBP 1.27, JPY 0.0066, AUD 0.65). Actual-rate revenue is shown in the last column of the second table.
+
+### 2.1 Recognised revenue, $M
+
+| Region | Q3 FY25 | Q4 FY25 | Q1 FY26 | Q2 FY26 | Q3 FY26 | Share of Q3 |
+|---|---:|---:|---:|---:|---:|---:|
+| North America | 24.88 | 26.34 | 27.61 | 28.93 | 30.21 | 51.7% |
+| UK & Ireland | 6.12 | 6.47 | 6.80 | 7.14 | 7.58 | 13.0% |
+| DACH | 5.04 | 5.31 | 5.75 | 6.02 | 6.43 | 11.0% |
+| Nordics & Benelux | 3.66 | 3.92 | 4.11 | 4.38 | 4.71 | 8.1% |
+| Southern Europe | 2.37 | 2.58 | 2.81 | 3.12 | 3.44 | 5.9% |
+| Asia-Pacific | 3.51 | 3.69 | 3.96 | 4.28 | 4.57 | 7.8% |
+| Latin America | 1.35 | 1.31 | 1.42 | 1.30 | 1.48 | 2.5% |
+| **Total** | **46.93** | **49.62** | **52.46** | **55.17** | **58.42** | **100.0%** |
+
+Check on the Q3 FY26 column: 30.21 + 7.58 + 6.43 + 4.71 + 3.44 + 4.57 + 1.48 = 58.42. The shares are computed on the unrounded values and may not add to exactly 100.0%.
+
+### 2.2 Growth and mix
+
+| Region | QoQ | YoY | ARR, $M | ARR per customer, $K | Customers |
+|---|---:|---:|---:|---:|---:|
+| North America | +4.4% | +21.4% | 126.9 | 28.6 | 4,437 |
+| UK & Ireland | +6.2% | +23.9% | 31.4 | 23.9 | 1,314 |
+| DACH | +6.8% | +27.6% | 26.8 | 29.4 | 912 |
+| Nordics & Benelux | +7.5% | +28.7% | 19.7 | 31.8 | 619 |
+| Southern Europe | +10.3% | +45.1% | 14.3 | 21.4 | 668 |
+| Asia-Pacific | +6.8% | +30.2% | 18.9 | 33.1 | 571 |
+| Latin America | +13.8% | +9.6% | 3.8 | 9.4 | 405 |
+
+Commentary:
+
+- **Southern Europe** is now growing faster than any other region, at +45.1% year on year. The `pt-PT` and `es-ES` invoice templates went live in March 2026, and 214 of the 330 customers added there since that date came through the two resellers we signed in Lisbon and Valencia.
+  - Average contract value for reseller-sourced accounts is $17.2K, against $31.0K for direct accounts.
+  - Reseller margin is 22%, which is not included in the gross margin figure above. If it were, the company gross margin would be 74.2%.
+- **Latin America** recovered from the Q2 dip (-8.4% QoQ), which was driven by the Argentine peso devaluation and the loss of two large accounts in Bogota. The 405 customers include 71 on the new $49-a-month entry plan, which accounts for 0.9 percentage points of the customer growth but only 0.2 of ARR growth.
+- **North America** added only 1.28M of revenue QoQ, its smallest absolute increase in six quarters. The enterprise segment (above $100K ARR) grew 3.1%; mid-market grew 5.0%; small business grew 4.7%.
+
+### 2.3 Revenue by product line
+
+| Product | Q3 FY26 revenue, $M | % of total | YoY | Gross margin |
+|---|---:|---:|---:|---:|
+| Core Invoicing | 31.07 | 53.2% | +17.9% | 81.3% |
+| Collections Agent | 11.96 | 20.5% | +38.2% | 69.4% |
+| Tax Engine | 8.74 | 15.0% | +33.0% | 72.2% |
+| Treasury Connect | 4.31 | 7.4% | +61.5% | 58.0% |
+| Professional services | 2.34 | 4.0% | -2.8% | 22.7% |
+
+Treasury Connect is the fastest-growing line but has the lowest software margin, because bank-feed fees (`$0.031` per connected account per day, averaged) are passed through at cost plus 12%.
+
+## 3. Churn cohorts
+
+We define a logo as churned when its final invoice is more than 45 days overdue with no open contract, or when it submits a cancellation. Cohorts are by calendar quarter of first payment. Percentages are share of the original logo count still paying at the end of Q3 FY26.
+
+### 3.1 Logo retention
+
+| Cohort | Starting logos | Q+1 | Q+2 | Q+4 | Q+6 | Q+8 | Now |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2023 Q1 | 612 | 97.5% | 94.9% | 88.7% | 84.2% | 80.1% | 76.6% |
+| 2023 Q2 | 688 | 97.8% | 95.6% | 89.8% | 85.4% | 81.7% | 78.1% |
+| 2023 Q3 | 745 | 97.1% | 94.6% | 88.4% | 84.0% | 80.5% | 77.4% |
+| 2023 Q4 | 803 | 97.4% | 95.0% | 89.3% | 85.9% | 82.3% | 79.7% |
+| 2024 Q1 | 859 | 97.9% | 95.8% | 90.6% | 87.1% | 83.9% | 82.0% |
+| 2024 Q2 | 902 | 98.0% | 96.2% | 91.4% | 87.8% | 84.6% | 83.5% |
+| 2024 Q3 | 961 | 97.6% | 95.1% | 90.2% | 85.7% | 82.2% | 82.2% |
+| 2024 Q4 | 1,018 | 97.7% | 95.4% | 90.9% | 87.0% | -- | 87.0% |
+| 2025 Q1 | 1,074 | 98.1% | 96.0% | 91.8% | 88.9% | -- | 88.9% |
+| 2025 Q2 | 1,133 | 98.3% | 96.5% | 92.4% | -- | -- | 92.4% |
+
+The cohort of 2024 Q3 is the one responsible for the slip in gross revenue retention. At Q+6 it lost 3.7 percentage points between the fifth and sixth quarters, against a normal loss of 1.5. Of the 961 starting logos, 171 had churned by Q+6. We traced 58 of those (34%) to a single cause: the migration of the legacy `ledger-sync` connector in April 2026, after which accounts using the old connector had a double-posting bug that lasted 19 days.
+
+### 3.2 Revenue retention by ARR band
+
+| ARR band | Logos | Gross retention | Net retention | Median expansion, $K |
+|---|---:|---:|---:|---:|
+| Under $5K | 2,903 | 83.4% | 88.1% | 0.6 |
+| $5K to $20K | 3,411 | 90.2% | 103.0% | 2.4 |
+| $20K to $75K | 2,164 | 94.5% | 114.8% | 8.9 |
+| $75K to $250K | 589 | 96.8% | 123.5% | 31.0 |
+| Over $250K | 117 | 98.3% | 127.2% | 118.0 |
+| **All** | **9,184** | **91.7%** | **112.4%** | **--** |
+
+The roughly seven-point gap between the smallest band and the next is the single largest lever we have on blended retention; each point of gross retention in the under-$5K band is worth about $0.28M of ARR per year.
+
+### 3.3 Reasons recorded at cancellation
+
+Reasons are selected by the customer from a list; 1,206 cancellations were recorded in the trailing twelve months, of which 1,094 chose a reason.
+
+| Reason | Count | Share | Median tenure, months |
+|---|---:|---:|---:|
+| Business closed or acquired | 281 | 25.7% | 21 |
+| Switched to ERP module | 237 | 21.7% | 29 |
+| Price | 168 | 15.4% | 11 |
+| Missing integration | 142 | 13.0% | 14 |
+| Data quality issue | 103 | 9.4% | 17 |
+| Poor support experience | 74 | 6.8% | 9 |
+| Other | 89 | 8.1% | 13 |
+
+## 4. Pipeline and efficiency
+
+```text
+magic_number  = (Rev_q - Rev_{q-1}) * 4 / S&M_{q-1}
+              = (58.42 - 55.17) * 4 / 17.8
+              = 0.73
+cac_payback   = S&M_{q-1} / (NewARR_q * GM%) * 12
+              = 17.8 / (12.2 * 0.748) * 12
+              = 23.4 months  (blended, incl. expansion: 19.6)
+```
+
+The reason there are two payback numbers is that headline payback includes expansion ARR from existing customers in the denominator. The stricter new-logo version is 23.4 months, up from 22.1 in Q2.
+
+| Segment | Qualified pipeline, $M | Win rate | Avg cycle, days | Avg deal, $K |
+|---|---:|---:|---:|---:|
+| Enterprise | 41.6 | 19.8% | 118 | 164 |
+| Mid-market | 33.9 | 26.4% | 62 | 38 |
+| Small business | 12.2 | 31.7% | 17 | 7.1 |
+| Reseller | 8.4 | 22.9% | 44 | 17.2 |
+
+## 5. Reconciliation notes
+
+1. Recognised revenue here is $58.42M; the close package shows $58.39M. The $30K difference is a credit note for the Tallinn tax-engine customer, dated 30 September and posted on 2 October.
+2. ARR excludes professional services and one-off usage overages. It includes signed-but-not-live contracts if go-live is within 45 days.
+3. Customer counts exclude 62 accounts in a free grace period after non-payment.
+4. A SQL fragment for reproducing the retention table is kept in the [`metrics/retention.sql`](https://wiki.larkspur.example/metrics/retention) page:
+
+```sql
+select cohort_q,
+       count(*) as starting_logos,
+       avg(case when months_active >= 6 then 1.0 else 0 end) as q6_ret
+from   logo_cohorts
+where  first_paid_at >= date '2023-01-01'
+group  by cohort_q
+order  by cohort_q;
+```
+
+## 6. Actions agreed
+
+- [ ] Revenue Ops to publish a corrected cohort chart for 2024 Q3 excluding the `ledger-sync` incident, so leadership can see the underlying trend (owner: Priya Raghunathan, due 28 Nov).
+- [ ] Finance to decide whether reseller margin belongs in COGS or in S&M (owner: Gideon Aldous).
+- [ ] Customer Success to pilot annual prepay discounts of 8% on the under-$5K band. If gross retention in the band does not rise by 2 points in two quarters, stop.

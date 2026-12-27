@@ -1,0 +1,44 @@
+Briefing for the Committee on Infrastructure and Resilience
+Subject: Options for managing electricity demand from large data facilities in the northern grid region
+Prepared by: the technical secretariat
+Classification: for committee deliberation; not for publication in this form
+
+Purpose
+
+This paper sets out the technical considerations and the main policy options facing the committee as it prepares its response to the regional operator's request for guidance on connecting new large data facilities to the northern grid. It does not recommend a single course. It describes what is known, what is uncertain, and what each option would require of the operator, of the facility owners, and of the regulator.
+
+Background
+
+Over the past four years the number of applications for connection by data facilities in the region has grown from a handful to forty-one. Together they ask for roughly 3.4 gigawatts of firm capacity, against a regional peak demand today of about 7.8 gigawatts. Not all of these will be built. The operator's own experience suggests that perhaps a third of such applications proceed to completion, though the proportion has been rising as developers learn which sites can be served. Even at one third, the new demand would amount to more than a tenth of the present peak, concentrated in a small number of locations and arriving within a period shorter than the time the operator normally needs to reinforce the transmission network.
+
+A facility of this kind draws electricity at a nearly constant rate throughout the day and the year. This feature distinguishes it from most other large consumers. A smelter or a rail network varies its load with production schedules, weather or timetables; a data facility, once running, tends to behave like a flat block of demand. The block is attractive to a generator, since it is predictable, but it is awkward for a grid, because it gives little help in the hours when supply is tight and little relief when supply is abundant.
+
+Technical considerations
+
+Three technical matters deserve the committee's attention.
+
+First, local capacity. The transmission lines serving the northern districts were built for a population and an industrial structure that no longer exist. Several corridors are already running at more than eighty percent of their rated limit during winter evenings. A new facility of two hundred megawatts, connected in the wrong place, can force the operator to curtail existing generators or to refuse other connections altogether. The cost of reinforcement is not distributed evenly: a facility that chooses a site near an existing substation with spare capacity imposes almost none, while one that chooses a remote site may impose tens of millions.
+
+Second, flexibility. Although data facilities are usually described as inflexible, this is partly a matter of contract and design rather than of physics. Much of their work, particularly the training of large models and the processing of archives, can be delayed by hours without harm. Industry representatives have told the secretariat that a facility could shift as much as fifteen percent of its load across a day if given a financial reason to do so, and that a smaller share could be shed within minutes during an emergency. These figures come from the operators themselves and have not been independently verified. The secretariat regards them as plausible but untested at scale.
+
+Third, local generation and storage. Several applicants propose to build batteries or gas turbines on site, in order to ride through outages or to reduce the amount they draw at peak times. Such arrangements can help the grid, but they can also hinder it. A battery that charges at the same moment as everyone else's, in the cheapest hours, may add to a peak it was meant to avoid. A gas turbine that runs only when the grid is stressed supports the system, but it adds emissions in exactly the hours when air quality is often worst. The committee should not assume that on-site equipment is automatically beneficial.
+
+Options
+
+The secretariat has identified four broad options, which are not mutually exclusive.
+
+The first option is to maintain the present first-come, first-served queue, with each applicant paying for the reinforcements its own connection requires. This is simple and familiar. Its weakness is that it rewards speed over suitability. An early applicant with a poor site can block a later one with a better site, and the cost of a reinforcement that later benefits several users falls on whoever happened to arrive first.
+
+The second option is to introduce a zonal approach. The operator would identify areas where the network can absorb new load cheaply and areas where it cannot, and would publish connection charges that reflect the difference. Applicants would then have a clear financial signal to choose sites with spare capacity. The drawback is that the maps would need regular revision, and an applicant who builds in a cheap zone might find, after a few years, that the zone has filled and that further growth is costly.
+
+The third option is to attach conditions to connection. A facility would be offered firm capacity in return for an agreement to reduce its demand on request for a limited number of hours each year, perhaps fifty to one hundred. This would lower the reinforcement needed and would use the flexibility that facility owners say they possess. The difficulty lies in enforcement. A facility that agrees to curtail but is unable or unwilling to do so when asked creates a risk of precisely the kind the agreement was meant to avoid. Penalties would have to be significant and credible.
+
+The fourth option is to require facility owners to contribute to new generation, either by building it or by purchasing power under long contracts from sources that did not previously exist. This would address the concern that new demand will be met by running older plant harder. Its weakness is that it can raise barriers to entry, and favour large developers over smaller ones who cannot commit to long contracts.
+
+Uncertainties
+
+The committee should be aware of three uncertainties that bear on every option. The number of facilities that will actually be built is unknown. The efficiency of the equipment inside the facilities is improving quickly, so that the same computing work may need much less electricity within a few years; if so, forecasts made today could prove too high. On the other hand, demand for the computing work itself has risen faster than efficiency in every recent period, and there is no assurance that this will change. Finally, the climate in the north is shifting, and summer cooling loads, which are small now, will probably grow over the lifetime of any facility built this decade.
+
+Recommendation for next steps
+
+The secretariat suggests that the committee request from the operator, within ninety days, a map of spare capacity by district, an independent assessment of the flexibility claims, and an estimate of the reinforcement costs under each option. With these in hand, the committee could decide between options with considerably more confidence than at present. The secretariat remains available to assist with the drafting of the request.

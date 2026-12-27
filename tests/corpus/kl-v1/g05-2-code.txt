@@ -1,0 +1,273 @@
+"""fincalc.py -- loan amortisation, bond pricing and Monte Carlo VaR.
+
+Standard library only. Run `python fincalc.py` to execute the built-in
+checks; every figure in the tests was verified by hand or against a closed
+form, and the tolerances say how close.
+"""
+
+import math
+import random
+from dataclasses import dataclass
+from typing import List, Sequence, Tuple
+
+
+# ---------------------------------------------------------------------------
+# Loan amortisation
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Payment:
+    number: int
+    payment: float
+    interest: float
+    principal: float
+    balance: float
+
+
+def level_payment(principal: float, annual_rate: float, months: int) -> float:
+    """Fixed monthly payment for a fully amortising loan."""
+    if months <= 0:
+        raise ValueError("months must be positive")
+    r = annual_rate / 12.0
+    if r == 0.0:
+        return principal / months
+    return principal * r / (1.0 - (1.0 + r) ** (-months))
+
+
+def amortisation_schedule(principal: float, annual_rate: float, months: int,
+                          extra: float = 0.0) -> List[Payment]:
+    """Monthly schedule, rounded to cents each period.
+
+    `extra` is added to principal every month. Rounding each row (as a bank
+    would) means the last payment is adjusted so the balance lands on zero
+    exactly, instead of leaving a few cents of residue.
+    """
+    pmt = round(level_payment(principal, annual_rate, months), 2)
+    r = annual_rate / 12.0
+    balance = round(principal, 2)
+    rows: List[Payment] = []
+    n = 0
+    while balance > 0.0 and n < months:
+        n += 1
+        interest = round(balance * r, 2)
+        due = pmt + extra
+        if n == months or due >= balance + interest:
+            due = round(balance + interest, 2)
+        princ = round(due - interest, 2)
+        balance = round(balance - princ, 2)
+        rows.append(Payment(n, due, interest, princ, balance))
+    return rows
+
+
+def total_interest(schedule: Sequence[Payment]) -> float:
+    return round(sum(p.interest for p in schedule), 2)
+
+
+# ---------------------------------------------------------------------------
+# Bond pricing
+# ---------------------------------------------------------------------------
+
+def bond_price(face: float, coupon_rate: float, ytm: float, years: float,
+               freq: int = 2) -> float:
+    """Price of a plain bond from yield to maturity; `years * freq` whole periods."""
+    periods = int(round(years * freq))
+    c = face * coupon_rate / freq
+    y = ytm / freq
+    if y == 0.0:
+        return c * periods + face
+    annuity = (1.0 - (1.0 + y) ** (-periods)) / y
+    return c * annuity + face * (1.0 + y) ** (-periods)
+
+
+def macaulay_duration(face: float, coupon_rate: float, ytm: float,
+                      years: float, freq: int = 2) -> float:
+    periods = int(round(years * freq))
+    c = face * coupon_rate / freq
+    y = ytm / freq
+    price = bond_price(face, coupon_rate, ytm, years, freq)
+    weighted = 0.0
+    for k in range(1, periods + 1):
+        cf = c + (face if k == periods else 0.0)
+        weighted += (k / freq) * cf / (1.0 + y) ** k
+    return weighted / price
+
+
+def modified_duration(face, coupon_rate, ytm, years, freq=2) -> float:
+    return macaulay_duration(face, coupon_rate, ytm, years, freq) / (1.0 + ytm / freq)
+
+
+def convexity(face, coupon_rate, ytm, years, freq=2) -> float:
+    periods = int(round(years * freq))
+    c = face * coupon_rate / freq
+    y = ytm / freq
+    price = bond_price(face, coupon_rate, ytm, years, freq)
+    s = 0.0
+    for k in range(1, periods + 1):
+        cf = c + (face if k == periods else 0.0)
+        s += cf * k * (k + 1) / (1.0 + y) ** (k + 2)
+    return s / (price * freq * freq)
+
+
+def yield_to_maturity(price: float, face: float, coupon_rate: float,
+                      years: float, freq: int = 2) -> float:
+    """Solve price(ytm) = price by bisection; price is monotone decreasing in ytm."""
+    lo, hi = -0.05, 1.0
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if bond_price(face, coupon_rate, mid, years, freq) > price:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 1e-13:
+            break
+    return 0.5 * (lo + hi)
+
+
+# ---------------------------------------------------------------------------
+# Monte Carlo value at risk
+# ---------------------------------------------------------------------------
+
+def _cholesky(m: List[List[float]]) -> List[List[float]]:
+    n = len(m)
+    low = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        for j in range(i + 1):
+            s = sum(low[i][k] * low[j][k] for k in range(j))
+            if i == j:
+                v = m[i][i] - s
+                if v <= 0.0:
+                    raise ValueError("covariance matrix is not positive definite")
+                low[i][j] = math.sqrt(v)
+            else:
+                low[i][j] = (m[i][j] - s) / low[j][j]
+    return low
+
+
+def monte_carlo_var(values: Sequence[float], mu: Sequence[float],
+                    vols: Sequence[float], corr: Sequence[Sequence[float]],
+                    horizon_days: int = 10, level: float = 0.99,
+                    paths: int = 50000, seed: int = 7) -> Tuple[float, float]:
+    """Value at risk and expected shortfall of a multi-asset portfolio.
+
+    `mu` and `vols` are annualised. Returns losses as positive dollar amounts.
+    Geometric Brownian motion, 252 trading days per year, correlated draws via
+    a Cholesky factor of the correlation matrix.
+    """
+    n = len(values)
+    t = horizon_days / 252.0
+    cov = [[corr[i][j] for j in range(n)] for i in range(n)]
+    low = _cholesky(cov)
+    rng = random.Random(seed)
+    start = sum(values)
+    pnl = []
+    for _ in range(paths):
+        z = [rng.gauss(0.0, 1.0) for _ in range(n)]
+        end = 0.0
+        for i in range(n):
+            shock = sum(low[i][k] * z[k] for k in range(i + 1))
+            drift = (mu[i] - 0.5 * vols[i] ** 2) * t
+            end += values[i] * math.exp(drift + vols[i] * math.sqrt(t) * shock)
+        pnl.append(end - start)
+    pnl.sort()
+    cut = int((1.0 - level) * paths)
+    var = -pnl[cut]
+    es = -sum(pnl[:cut + 1]) / (cut + 1)
+    return var, es
+
+
+def normal_ppf(p: float) -> float:
+    """Inverse standard normal CDF by bisection on erf; adequate for tests."""
+    lo, hi = -10.0, 10.0
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if 0.5 * (1.0 + math.erf(mid / math.sqrt(2.0))) < p:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def _close(a: float, b: float, tol: float, what: str) -> None:
+    if abs(a - b) > tol:
+        raise AssertionError(f"{what}: got {a!r}, expected {b!r} (tol {tol})")
+
+
+def test_loan() -> None:
+    # 250,000 at 6% over 30 years: the textbook payment is 1498.88.
+    _close(level_payment(250000, 0.06, 360), 1498.8763, 1e-3, "payment")
+    sched = amortisation_schedule(250000, 0.06, 360)
+    assert len(sched) == 360
+    assert sched[-1].balance == 0.0
+    assert abs(sum(p.principal for p in sched) - 250000.0) < 0.005
+    _close(sched[0].interest, 1250.00, 1e-9, "first month interest")
+    # Extra 200 a month must end the loan sooner and save interest.
+    fast = amortisation_schedule(250000, 0.06, 360, extra=200.0)
+    assert len(fast) < 300 and total_interest(fast) < total_interest(sched)
+    # Zero-rate loan degenerates to straight-line repayment.
+    _close(level_payment(12000, 0.0, 24), 500.0, 1e-12, "zero rate")
+
+
+def test_bond() -> None:
+    # A bond priced at a yield equal to its coupon trades at par.
+    _close(bond_price(1000, 0.05, 0.05, 10), 1000.0, 1e-9, "par bond")
+    # 10-year 5% semiannual bond at 6% yield: 925.61.
+    _close(bond_price(1000, 0.05, 0.06, 10), 925.6126, 1e-3, "discount bond")
+    ytm = yield_to_maturity(925.6126, 1000, 0.05, 10)
+    _close(ytm, 0.06, 1e-8, "ytm round trip")
+    # Duration versus a finite-difference price change.
+    md = modified_duration(1000, 0.05, 0.06, 10)
+    p0 = bond_price(1000, 0.05, 0.06, 10)
+    p1 = bond_price(1000, 0.05, 0.0601, 10)
+    _close(-(p1 - p0) / p0 / 0.0001, md, 0.01, "modified duration")
+    # Second-order estimate beats first-order for a 100 bp move.
+    dy = 0.01
+    actual = bond_price(1000, 0.05, 0.07, 10)
+    first = p0 * (1 - md * dy)
+    second = p0 * (1 - md * dy + 0.5 * convexity(1000, 0.05, 0.06, 10) * dy * dy)
+    assert abs(second - actual) < abs(first - actual)
+
+
+def test_var() -> None:
+    # One asset, no drift: VaR has a closed form, V * (1 - exp(-z*sigma*sqrt(t))).
+    value, vol, h = 1_000_000.0, 0.20, 10
+    var, es = monte_carlo_var([value], [0.0], [vol], [[1.0]], horizon_days=h,
+                              level=0.99, paths=200000, seed=11)
+    z = normal_ppf(0.99)
+    t = h / 252.0
+    # With the drift -0.5 sigma^2 t the exact quantile is a lognormal one.
+    exact = value * (1.0 - math.exp(-0.5 * vol * vol * t - z * vol * math.sqrt(t)))
+    _close(var, exact, 0.03 * exact, "single-asset VaR")
+    assert es > var
+    # Perfect correlation of two equal assets equals one asset of double size.
+    v2, _ = monte_carlo_var([500000.0, 500000.0], [0.0, 0.0], [vol, vol],
+                            [[1.0, 0.999999], [0.999999, 1.0]], horizon_days=h,
+                            level=0.99, paths=200000, seed=11)
+    _close(v2, var, 0.03 * var, "perfect correlation")
+    # Diversification: correlation 0.3 gives strictly lower VaR.
+    v3, _ = monte_carlo_var([500000.0, 500000.0], [0.0, 0.0], [vol, vol],
+                            [[1.0, 0.3], [0.3, 1.0]], horizon_days=h,
+                            level=0.99, paths=200000, seed=11)
+    assert v3 < 0.9 * v2
+    try:
+        _cholesky([[1.0, 2.0], [2.0, 1.0]])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("indefinite matrix accepted")
+
+
+def main() -> None:
+    for fn in (test_loan, test_bond, test_var):
+        fn()
+        print(f"{fn.__name__}: ok")
+    sched = amortisation_schedule(250000, 0.06, 360)
+    print(f"30y loan interest: {total_interest(sched):,.2f}")
+    print(f"bond at 6%: {bond_price(1000, 0.05, 0.06, 10):.4f}")
+
+
+if __name__ == "__main__":
+    main()

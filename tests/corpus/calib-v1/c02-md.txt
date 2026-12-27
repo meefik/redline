@@ -1,0 +1,143 @@
+# Design Doc: Copy-on-Write Snapshots for `brine`, a Log-Structured Filesystem
+
+**Author:** Tomasz Wierzbicki
+**Reviewers:** Amara Obi, Pell Hartnoll
+**Status:** accepted with revisions
+**Last updated:** 9 October
+
+## 1. Background
+
+`brine` is a log-structured filesystem for append-heavy workloads: telemetry, event journals, build caches. Writes go to the tail of a segmented log, and a background cleaner reclaims segments whose blocks have mostly been superseded. The on-disk layout has three layers:
+
+1. **Segments**, fixed at 8 MiB, each containing data blocks and a segment summary describing which inode and offset each block belongs to.
+2. **The inode map**, a B-tree keyed by inode number whose leaves point to the current location of each inode's root block.
+3. **Checkpoints**, two alternating regions at fixed disk offsets that record the root of the inode map and the position of the log tail.
+
+Today, users who want a consistent point-in-time view run `brine-freeze`, which stops writers for a short time, copies the inode map, and resumes. On large volumes the pause is noticeable (about 900 ms on a 2 TiB volume with 40 million files). Several teams have asked for cheap, near-instant snapshots, and one team has asked for writable clones.
+
+This document proposes copy-on-write snapshots that are created in constant time and do not stop writers.
+
+## 2. Goals and non-goals
+
+**Goals**
+
+- Snapshot creation in O(1) disk writes, independent of the number of files.
+- Readers of a snapshot see a stable view, byte for byte, until the snapshot is deleted.
+- The cleaner must never reclaim a block that a live snapshot references.
+- Deleting a snapshot reclaims exactly the blocks that no other snapshot or the live tree references.
+- Crash safety: after power loss, either the snapshot exists in full or it does not exist.
+
+**Non-goals**
+
+- Writable clones. They fit the design naturally and are listed under future work, but they are not in scope for the first release.
+- Cross-volume send and receive.
+- Snapshots of individual directories. Snapshots are volume-wide.
+
+## 3. Proposed design
+
+### 3.1 Generations
+
+Every checkpoint carries a monotonically increasing 64-bit **generation** number. Every block written to the log is stamped, in its segment summary, with the generation in which it was born (`birth_gen`). A snapshot is simply a named, immutable record of a generation number together with the root of the inode map as of that checkpoint.
+
+A block is *live in generation G* if it was born at or before G and has not been superseded by G. Because the log never overwrites in place, a superseded block is physically still there until the cleaner reclaims its segment, and that is exactly the property we exploit.
+
+### 3.2 The snapshot table
+
+Snapshots live in a small B-tree, the snapshot table, referenced from the checkpoint:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `snap_id` | u32 | Stable identifier, never reused |
+| `gen` | u64 | Generation captured |
+| `imap_root` | u64 | Disk address of the inode map root at that generation |
+| `created_at` | u64 | Wall-clock seconds since the epoch |
+| `flags` | u32 | Bit 0: pending delete |
+| `name` | char[64] | Human label, NUL terminated |
+
+Creating a snapshot appends one record to this table and writes a new checkpoint. The inode map root recorded is already on disk, so nothing else needs to be copied. This is the O(1) property.
+
+### 3.3 Making the cleaner snapshot-aware
+
+The cleaner presently asks one question per block: "is this block referenced by the live inode map?" With snapshots, the question becomes: "is this block referenced by the live inode map or by any snapshot's inode map?"
+
+Walking every snapshot's tree for every candidate block is far too slow. Instead, each segment summary entry gains a pair of generations:
+
+- `birth_gen`: the checkpoint in which the block was written.
+- `death_gen`: the checkpoint in which the block stopped being referenced by the live tree, or `INF` if still live.
+
+The cleaner can reclaim a block if and only if no snapshot generation `g` satisfies `birth_gen <= g < death_gen`. With snapshot generations kept in a sorted array, that test is a binary search over a list that is typically a few dozen entries long.
+
+Setting `death_gen` requires an update to the old block's summary entry when it is superseded. Summaries are written once and read often, so we do not mutate them in place. Instead the writer emits a **death record** into the current segment's summary: a tuple `(old_block_addr, death_gen)`. The cleaner merges death records when it scans a segment. A background compaction folds old death records into their target summaries when it rewrites a segment.
+
+### 3.4 Snapshot deletion
+
+Deleting a snapshot marks it as pending in the table and returns immediately. A background task then determines which segments become eligible for cleaning: any segment containing a block whose `[birth_gen, death_gen)` interval contained *only* the deleted snapshot's generation among all remaining snapshots. The task does not reclaim anything itself; it nudges the cleaner's priority queue and removes the table record once the sweep is finished.
+
+### 3.5 Checkpoint format change
+
+Checkpoints currently hold 56 bytes of payload. We add:
+
+- a pointer to the snapshot table root (8 bytes);
+- the high-water `snap_id` (4 bytes);
+- a feature flag word (4 bytes), so that older kernels refuse to mount a volume that has snapshots instead of silently reclaiming their blocks.
+
+Because checkpoints are written alternately, an old mounter that ignores the flag could do real damage, so the incompat flag is mandatory and is tested explicitly (see Section 6).
+
+## 4. Alternatives considered
+
+**Reference counting every block.** Each block would carry a count of the trees referencing it. This is conceptually simple but requires a read-modify-write on every block every time a tree shares it, which breaks the append-only discipline and would roughly double write amplification for small files. Rejected.
+
+**Full copy of the inode map per snapshot.** What `brine-freeze` effectively does today. The cost is proportional to the number of files, and the storage overhead grows linearly with snapshots. Rejected.
+
+**Shadow paging at the inode level.** Each inode would carry its own generation list. This is attractive for writable clones, but it spreads snapshot metadata across millions of inodes and makes "list all snapshots" a full scan. Possible later, not now.
+
+## 5. Interactions and risks
+
+| Risk | Mitigation |
+|---|---|
+| Death records inflate segment summaries | Cap at 6 percent of a summary; overflow triggers an early compaction |
+| A long-lived snapshot pins old segments and the volume fills up | `brine-snap prune --older-than` and a low-space warning that names the biggest pinned snapshots |
+| Cleaner bug reclaims a snapshot block | A debug mode that verifies each reclaimed block against all snapshot trees; run nightly in CI |
+| Crash between table write and checkpoint | Table is only reachable through a checkpoint, so a half-written table is never seen |
+| Clock skew in `created_at` | Informational only; ordering uses `gen` |
+
+One subtle case deserves its own mention. If a snapshot is taken in the middle of a segment (the log tail is partway through filling), the segment contains blocks both before and after the snapshot generation. The `[birth_gen, death_gen)` test handles that without special treatment, but the segment summary must be flushed *before* the checkpoint that names the snapshot is written. The ordering is enforced by a barrier in the writer, and the crash-injection test in Section 6 targets exactly this window.
+
+## 6. Testing plan
+
+1. **Unit tests** for the interval test, using randomly generated block histories and a brute-force oracle.
+2. **Crash injection:** the harness kills the writer at every disk write boundary during snapshot create and delete, and the checker mounts the result and compares to a model.
+3. **Soak:** 72-hour run with writers creating snapshots every 30 seconds and deleting random older ones, and a verifier reading every live snapshot against stored hashes.
+4. **Incompat flag test:** mount a snapshotted volume with the previous release and confirm that the mount is refused with a clear message.
+
+## 7. Command line
+
+```text
+$ brine-snap create /mnt/data nightly-0314
+snapshot 17 created at generation 482113 (nightly-0314)
+
+$ brine-snap list /mnt/data
+ID   GEN      CREATED               NAME
+15   479002   2024-03-12 02:00:03   nightly-0312
+16   480771   2024-03-13 02:00:02   nightly-0313
+17   482113   2024-03-14 02:00:03   nightly-0314
+
+$ brine-snap delete /mnt/data 15
+snapshot 15 marked for deletion; reclaim will proceed in the background
+```
+
+Reading a snapshot is a read-only mount option:
+
+```text
+mount -t brine -o snap=nightly-0313,ro /dev/vdb /mnt/restore
+```
+
+## 8. Open questions
+
+- Should the snapshot table be limited to a fixed count (say 4,096) to keep the binary search bounded, or grow without limit?
+- Do we expose generations to userspace via an ioctl, so backup tools can ask which files changed between two snapshots? It would make incremental backup trivial, but it commits us to the generation number as a stable public concept.
+- How should snapshots interact with the existing quota accounting? Charging pinned blocks to the snapshot's creator seems fair but may surprise people.
+
+## 9. Rollout
+
+Ship behind a mkfs-time feature flag in the next minor release, default off. Collect field reports for one release cycle. Enable by default only once the soak test has run clean on three consecutive release candidates.

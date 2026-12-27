@@ -1,0 +1,174 @@
+# Lab Notebook: Biofilm Growth Under Pulsed Flow
+
+**Investigator:** Dr. Marit Ollenbeck
+**Bench:** 4, flow-cell room, second floor
+**Project code:** BF-PULSE
+**Notebook volume:** 3 (entries 41 to 58)
+
+This volume covers the six weeks in which we moved from static plates to a
+pulsed-flow microfluidic rig. Entries are shortened and cleaned up; raw
+timestamps and instrument exports live in the shared drive under
+`BF-PULSE/raw/`. Where I changed my mind, the old note is struck through
+rather than deleted.
+
+---
+
+## Entry 41: Why pulsed flow?
+
+Static 96-well plates gave us a biofilm that grows fast and looks nothing
+like what we see on catheter segments from the clinic. Wall shear is the
+obvious missing variable. Hypothesis for this volume:
+
+> A flow that alternates between low shear (0.02 Pa) and high shear (0.4 Pa)
+> every 90 seconds produces thicker, more heterogeneous biofilm than either
+> shear level held constant, at equal mean shear.
+
+Falsifiable if mean thickness at 48 h under pulsing is no larger than the
+larger of the two constant-shear controls by more than the pooled standard
+error.
+
+### Conditions planned
+
+| Arm | Shear pattern | Mean shear (Pa) | Channels |
+|-----|---------------|-----------------|----------|
+| A   | constant low  | 0.02            | 6        |
+| B   | constant high | 0.40            | 6        |
+| C   | constant mean | 0.21            | 6        |
+| D   | pulsed 90 s / 90 s | 0.21       | 6        |
+
+Arm C is the control that matters. If D beats C, pulsing matters beyond the
+average load.
+
+## Entry 43: Rig assembly
+
+Parts list as built:
+
+1. Syringe pump pair, programmable, with a 10 mL glass syringe each.
+2. Four-way pinch valve manifold, switching time measured at 38 ms.
+3. Polydimethylsiloxane (PDMS) chip, 24 channels, each 40 mm long, 1 mm wide,
+   0.2 mm deep.
+4. Inline bubble trap, hand-made from a 3D-printed housing.
+5. Waste reservoir on a balance, logged once per second.
+
+Flow rate for a rectangular channel follows from the wall shear target. For
+a wide shallow channel the relation is approximately
+
+```
+tau = 6 * mu * Q / (w * h^2)
+```
+
+with viscosity mu = 0.00093 Pa s for medium at 37 C, width w and depth h.
+Solving for Q at tau = 0.02 Pa gives 0.0431 mL/min per channel; at
+tau = 0.4 Pa, 0.862 mL/min. I checked these against the balance readings and
+agree within 3 percent after correcting for the dead volume of the tubing.
+
+**Problem:** the first leak test failed at channel 17. The punch hole was
+oversized. Replaced chip, new batch of PDMS cured at 70 C for 2 h instead of
+60 C for 4 h. No further leaks in the 12 h pressure hold.
+
+## Entry 46: First inoculation
+
+Strain: a laboratory *Pseudomonas* isolate carrying a constitutive green
+fluorescent reporter (plasmid pOL-12). Overnight culture diluted to
+OD600 = 0.05 in minimal medium with 0.2 percent glucose.
+
+Procedure:
+
+- Flush all channels with sterile medium for 5 minutes.
+- Stop flow, load 150 microlitres of inoculum per channel, wait 60 minutes
+  for attachment.
+- Resume the programmed flow pattern for each arm.
+
+Note on attachment: arm B channels were visibly clearer by 6 h. High shear
+sweeps early colonisers away, which is the reason attachment time is fixed
+and not shear-matched. Recording this so a reviewer does not think it was an
+oversight.
+
+## Entry 48: Imaging protocol
+
+Confocal stacks at 24 h and 48 h, three fields per channel, 1 micrometre
+z-step, 488 nm excitation. Laser power was held at 4 percent; at 8 percent we
+saw bleaching across a 60-slice stack.
+
+```
+objective      20x dry, NA 0.75
+pixel size     0.62 um
+stack depth    up to 120 slices
+pinhole        1.0 airy unit
+dwell time     2.0 us
+```
+
+Segmentation: Otsu threshold on each stack after a median filter of
+radius 1. Thickness is defined as the 95th percentile of the height map, not
+the maximum, because single bright clumps otherwise dominate.
+
+## Entry 51: Midpoint data (24 h)
+
+Mean thickness over six channels, micrometres, with standard error.
+
+| Arm | Mean thickness | SE   | Roughness (Ra) |
+|-----|----------------|------|----------------|
+| A   | 18.2           | 1.4  | 2.1            |
+| B   | 6.9            | 0.8  | 1.0            |
+| C   | 11.4           | 1.1  | 1.7            |
+| D   | 14.8           | 1.9  | 4.6            |
+
+D is not yet above A in thickness, but roughness is more than double any
+other arm. That already hints that pulsing changes structure, not just mass.
+
+~~Concluded the hypothesis was supported on thickness alone.~~ Struck out:
+the 48 h point is the pre-registered one and thickness at 24 h is only a
+check on the rig. Writing this so I do not quote the 24 h numbers as a
+result.
+
+## Entry 53: Anomaly in channel 9
+
+Channel 9 of arm D shows a bright ridge lying exactly along the centre line
+that the other five channels lack. Possible causes, in order of how much I
+believe them:
+
+1. A small bubble that lodged near the inlet at hour 2 and shed cells
+   downstream (we found a bubble scar in the bright-field image).
+2. Uneven PDMS bonding at the centre of that channel.
+3. A real flow-induced streamer, in which case others should appear.
+
+Decision: keep the channel in the table, flag it, and report the analysis
+with and without it. No data are dropped without a written reason.
+
+## Entry 56: Final data (48 h)
+
+| Arm | Mean thickness (um) | SE  | Roughness (Ra) | Live fraction |
+|-----|---------------------|-----|----------------|---------------|
+| A   | 41.7                | 3.2 | 3.8            | 0.81          |
+| B   | 12.3                | 1.5 | 1.4            | 0.88          |
+| C   | 24.6                | 2.4 | 2.9            | 0.84          |
+| D   | 38.2                | 4.1 | 7.9            | 0.72          |
+
+Reading against the pre-registered criterion: D exceeds C by 13.6 um, which
+is more than three pooled standard errors (pooled SE about 2.8). The
+hypothesis as worded compared D to the larger of the constant-shear
+controls, and arm A (41.7) is actually thicker than D. So the strict
+criterion is **not met**.
+
+What we can say honestly:
+
+- Pulsing at equal mean shear (D versus C) gives a clearly thicker and much
+  rougher biofilm.
+- Constant low shear is thicker still, but smoother and with a higher live
+  fraction.
+- Roughness and the lower live fraction in D suggest a layered structure
+  with a stressed interior. This needs a follow-up stain, not a guess.
+
+Excluding channel 9 changes D's mean to 36.1 um and its SE to 3.6. Neither
+reading changes the conclusion.
+
+## Entry 58: To do next volume
+
+- [ ] Repeat with a second strain to rule out a plasmid effect.
+- [ ] Try pulse periods of 20 s and 300 s to see if 90 s is special.
+- [ ] Add propidium iodide for a proper live/dead map of the interior.
+- [ ] Write up the failed criterion plainly in the methods; do not bury it.
+- [ ] Replace the hand-made bubble trap before the next run; two of the 24
+      channels saw bubbles this volume.
+
+Signed and dated on the facing page, witnessed by T. Bhandari.

@@ -1,0 +1,225 @@
+# The Borough of Skelmarsh (Land Use and Built Form) Ordinance 2024
+
+**Ordinance No. 2024/37** · Adopted by the Borough Assembly on 5 November 2024 · In force 1 March 2025 · Administered by the Department of Planning and Building Control (the "Department")
+
+> This consolidated text is provided for convenience. The signed original, deposited with the Borough Clerk, prevails. Errors in the tables below should be reported to `ordinance-errata@skelmarsh.example`.
+
+## Part I: Preliminary
+
+### 1. Short title and extent
+
+1.1 This Ordinance may be cited as the Land Use and Built Form Ordinance 2024. It applies to all land within the Borough, other than:
+
+- land within the Harbour Authority Area defined in Ordinance 2009/12;
+- the Cathedral Close, which is governed by the Close Measure 1981;
+- land held under a Crown tenancy for defence purposes, *unless* the tenancy was assigned after 1 January 2000.
+
+### 2. Interpretation
+
+2.1 In this Ordinance:
+
+- **"gross floor area" (GFA)** means the total area of all floors measured to the external face of the walls, including stair cores and lift shafts but excluding plant rooms in a basement, open balconies up to 6 m² per dwelling, and car parking at or below ground level;
+- **"habitable room"** means a room used or intended for sleeping, living, or dining, and a kitchen of 11 m² or more, but not a bathroom, utility room or corridor;
+- **"height"** is measured from the *lowest* point of the finished ground within 3 m of the building to the highest point of the roof, excluding chimneys, aerials and rooftop plant occupying less than 15% of the roof area;
+- **"Flood Zone"** means a zone shown in the Skelmarsh Strategic Flood Map, edition 4 (2022), at [the Department's map portal](https://maps.skelmarsh.example/flood-v4);
+- **"Heritage Frontage"** means any street front shown hatched on Map H-2.
+
+2.2 Where a measurement results in a fraction, it is rounded to the *nearest* whole number, and 0.5 rounds up. This applies to dwellings, parking spaces and trees, but not to dimensions in metres, which are rounded to one decimal place.
+
+## Part II: Zones and permitted uses
+
+### 3. Zone designations
+
+3.1 The Borough is divided into the zones in Schedule 1. A zone's boundaries are those on Map Z-1, and where a boundary follows a road, the centre line of the road, **unless** the boundary is marked with an arrow, in which case it follows the arrow's *far* edge.
+
+### 4. Permitted, conditional and prohibited uses
+
+4.1 The use classes are in Schedule 2. For each zone:
+
+- a use marked **P** is permitted without a further consent;
+- a use marked **C** requires a conditional use permit under Part IV;
+- a use marked **X** is prohibited, and no variance may be granted for it (section 17.4).
+
+4.2 A building with more than one use is classified by the use occupying the *largest* share of its GFA, except that where a residential use occupies more than 25% of the GFA of a building in a zone where it is marked X, the whole building is treated as marked X.
+
+## Part III: Built form standards
+
+### 5. Height and bulk
+
+5.1 No building may exceed the height in Schedule 3 for its zone.
+
+5.2 In a Heritage Frontage:
+
+1. the height at the street front is limited to 11.0 m;
+2. above that line, a building must be set back at least **2.5 m**, and at an angle not exceeding 42 degrees from horizontal measured from the top of the front wall;
+3. the facade must be of one of the following materials, laid in the traditional bond:
+   - fired clay brick (not less than 215 × 102.5 × 65 mm);
+   - dressed local sandstone, in courses not exceeding 300 mm;
+   - lime render over either of the above.
+4. No rooftop plant may be visible from a point 1.6 m above the opposite pavement.
+
+### 6. Residential amenity
+
+6.1 Each dwelling must have a private open space of at least the size in Schedule 4, with no dimension less than 1.8 m, receiving at least 2 hours of direct sun between 09:00 and 15:00 on 21 March.
+
+6.2 A habitable room must have a window of area not less than 10% of the floor area of the room, openable to at least half of that.
+
+6.3 Where two facing habitable room windows are on different dwellings, they must be at least 18 m apart, **or** 12 m apart if one of them is obscure-glazed to a level of 4 or more on the Pilkington scale and is fixed shut to a height of 1.7 m.
+
+### 7. Parking
+
+7.1 Parking spaces must be provided at not more than the *maxima* in Schedule 5, and not fewer than the minima where shown. There is **no** minimum in the Core Mixed-Use zone (CMU).
+
+7.2 Cycle parking is required at one space per bedroom, rounded up, and visitor cycle parking at one space per 10 dwellings, rounded up, in secure, covered, and lit stands within 40 m of an entrance.
+
+7.3 Electric vehicle charging: 20% of spaces must have an active charge point and the remainder passive provision. A development of fewer than 5 spaces is exempt from the active requirement but not the passive one.
+
+## Part IV: Consents
+
+### 8. Conditional use permits
+
+8.1 An application for a conditional use permit must include the documents in Schedule 6. The Department may reject an application as incomplete within 14 days of receipt; if it does not, the application is treated as complete on the 15th day.
+
+8.2 The Department must determine an application within 56 days (or 91 days if an environmental statement is required), after which, if no decision is issued, the applicant may give notice requiring a decision within 10 working days, and failing that the permit is **deemed refused** (not granted).
+
+8.3 A permit may be granted subject to conditions that are:
+
+- necessary for planning purposes;
+- relevant to the development;
+- precise and enforceable;
+- reasonable in all other respects.
+
+8.4 A permit lapses if development has not begun within 3 years of the grant. Where the grant was on appeal, the period is 2 years.
+
+### 9. Variances
+
+9.1 The Department may grant a variance from a standard in Part III of not more than the following:
+
+| Standard | Maximum variance | Not available where |
+|---|---|---|
+| Height (section 5.1) | 10% | Land in a Heritage Frontage |
+| Private open space (section 6.1) | 25% of the area | The dwelling has more than 2 bedrooms |
+| Separation distance (section 6.3) | 15% | A room is a bedroom of a child under 16 |
+| Parking maximum (section 7.1) | 0 (no variance) | Always |
+| Cycle parking (section 7.2) | 50% of the shortfall | The development has more than 40 dwellings |
+
+9.2 A variance must be decided by the Planning Committee and not under delegated powers if more than 6 objections have been received from separate households within 400 m.
+
+## Part V: Enforcement
+
+### 10. Notices
+
+10.1 Where the Department considers that development has taken place in breach of this Ordinance, it may serve an enforcement notice on the owner and occupier, which must specify:
+
+1. the breach alleged;
+2. the steps required to remedy it;
+3. the period for compliance, which may not be less than 28 days;
+4. the date, not earlier than 14 days after service, on which it takes effect.
+
+10.2 An appeal against a notice suspends its effect, *except* for a stop notice served under section 11.
+
+### 11. Stop notices
+
+11.1 A stop notice may be served only where the Director of Planning has certified in writing that the activity is causing, or will within 7 days cause, serious harm to amenity, to the environment, or to a listed building. It takes effect on a date not earlier than 3 days after service, except in a case of urgent risk to a tree preservation order specimen, where it takes effect immediately.
+
+11.2 Compensation is payable under section 12 if the notice is later withdrawn on a ground other than the owner's non-compliance.
+
+### 12. Compensation
+
+12.1 Compensation under section 11.2 is limited to expenditure incurred *in reliance on* the permit or consent, and does not include loss of profit, interest, or the cost of preparing the application.
+
+## Part VI: Transitional provisions
+
+### 13. Applications in progress
+
+13.1 An application made before 1 March 2025 and not yet determined is decided under the former Ordinance (2001/8), *unless* the applicant elects in writing to have it decided under this Ordinance, in which case the election is irrevocable once the Department has registered it.
+
+13.2 A permit granted before 1 March 2025 continues to have effect and is not affected by Schedule 3 where development begins on or before **28 February 2028**.
+
+---
+
+## Schedule 1: Zones
+
+| Code | Name | Principal intent |
+|---|---|---|
+| LDR | Low-Density Residential | Detached and semi-detached dwellings, gardens |
+| MDR | Medium-Density Residential | Terraces and low apartment blocks |
+| CMU | Core Mixed-Use | Shops, offices and homes above |
+| LI | Light Industrial | Workshops and distribution, no noxious processes |
+| OS | Open Space | Parks, allotments, sports pitches |
+| WF | Working Waterfront | Boat yards and water-dependent uses |
+
+## Schedule 2: Use classes (extract)
+
+| Use | LDR | MDR | CMU | LI | OS | WF |
+|---|---|---|---|---|---|---|
+| Dwelling house | P | P | C | X | X | X |
+| Apartment building (more than 4 units) | X | P | P | X | X | C |
+| Shop, up to 150 m² GFA | C | C | P | C | X | C |
+| Shop, over 150 m² GFA | X | X | P | C | X | X |
+| Hot food takeaway | X | X | C | C | X | C |
+| Light workshop | X | X | C | P | X | P |
+| Boat repair yard | X | X | X | C | X | P |
+| Community hall | C | P | P | C | C | X |
+| Crematorium | X | X | X | C | X | X |
+| Allotment gardens | C | C | X | X | P | X |
+
+## Schedule 3: Maximum height (metres)
+
+| Zone | Standard | Corner plot bonus | Within 30 m of a Flood Zone 3 edge |
+|---|---|---|---|
+| LDR | 9.0 | +0.0 | 8.0 |
+| MDR | 14.5 | +2.5 | 13.0 |
+| CMU | 22.0 | +4.0 | 22.0 (but ground floor non-residential) |
+| LI | 12.0 | +0.0 | 10.5 |
+| OS | 5.0 | n/a | 4.0 |
+| WF | 10.0 | +0.0 | 10.0 |
+
+## Schedule 4: Private open space per dwelling (m²)
+
+| Bedrooms | Ground floor | Upper floor |
+|---|---|---|
+| Studio or 1 | 15 | 6 |
+| 2 | 25 | 8 |
+| 3 or more | 40 | 11 |
+
+## Schedule 5: Parking (spaces per dwelling, unless stated)
+
+| Zone | Minimum | Maximum |
+|---|---|---|
+| LDR | 1.0 | 2.0 |
+| MDR | 0.5 | 1.5 |
+| CMU | none | 0.25 |
+| Shops (per 100 m² GFA) | none | 3 (LI), 2 (CMU), 4 (elsewhere) |
+
+## Schedule 6: Application documents
+
+1. Completed form `PBC-CU/3`, signed by the owner or an authorised agent.
+2. Site plan at 1:500, and elevations at 1:100.
+3. A *design and access statement*, of not more than 12 pages, which must address:
+   - the relationship of the building to Heritage Frontages within 80 m;
+   - the access of any person using a wheelchair to the principal entrance, without assistance, from the pavement;
+   - how refuse and recycling will be stored, with the bin dimensions given in millimetres.
+4. For development in a Flood Zone, a flood risk assessment prepared by a person who is a member of the Skelmarsh Register of Flood Practitioners, **with a floor level at least 600 mm above the 1-in-100-year level including an allowance of 35% for climate change**.
+5. Fee, according to the following scale:
+   - up to 500 m² GFA: £1,430;
+   - from 500 m² to 2,500 m² GFA: £1,430 plus £2.75 per m² above 500;
+   - above 2,500 m² GFA: £6,930 plus £1.10 per m² above 2,500, to a maximum of £21,000.
+
+### Worked example
+
+A developer proposes an apartment building of 3,100 m² GFA in the MDR zone. The fee is calculated as follows:
+
+```text
+base for the band above 2,500 m²:  6,930.00
+excess area:                       3,100 - 2,500 = 600 m²
+excess charge:                     600 x 1.10   = 660.00
+total:                             7,590.00
+```
+
+The result is below the maximum of £21,000 and is therefore payable in full.
+
+## Schedule 7: Consequential amendments
+
+- In Ordinance 2009/12, section 4(2), for "Ordinance 2001/8" substitute "Ordinance 2024/37".
+- The Borough's Tree Preservation Regulations 1996, regulation 9, are amended so that a notice of felling is given at least **6 weeks** in advance, and not 4.

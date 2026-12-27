@@ -1,0 +1,273 @@
+/*
+ * fastcopy.c -- x86-64 SysV memcpy variant and CRC-32C, written in GNU as
+ * syntax inside a single translation unit, with a self-checking driver.
+ *
+ * Build:  cc -O2 -o fastcopy fastcopy.c
+ * Needs:  x86-64 with SSE4.2 (crc32 instruction) and SSE2.
+ *
+ * Two routines are implemented in assembly:
+ *
+ *   void *fc_copy(void *dst, const void *src, size_t n);
+ *       Sizes 0..16 use overlapping scalar loads and stores. Sizes 17..64
+ *       use overlapping 16-byte loads. Larger sizes run a 64-byte unrolled
+ *       loop on aligned destination stores, with the tail handled by one
+ *       overlapping block copied from the end. Overlap between dst and src
+ *       is NOT supported (same contract as memcpy).
+ *
+ *   uint32_t fc_crc32c(uint32_t crc, const void *buf, size_t n);
+ *       Castagnoli CRC using the crc32 instruction, 8 bytes at a time,
+ *       with a byte loop for head and tail. The caller passes and receives
+ *       the running value; no pre/post inversion is done inside, so the
+ *       driver applies 0xFFFFFFFF at both ends.
+ */
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+__asm__(
+    ".text\n"
+    ".globl fc_copy\n"
+    ".type  fc_copy, @function\n"
+    ".p2align 5\n"
+    "fc_copy:\n"
+    "    mov     %rdi, %rax\n"             /* return value is dst */
+    "    cmp     $16, %rdx\n"
+    "    ja      .Lgt16\n"
+    "    cmp     $8, %rdx\n"
+    "    jae     .Lbetween_8_16\n"
+    "    cmp     $4, %rdx\n"
+    "    jae     .Lbetween_4_7\n"
+    "    test    %rdx, %rdx\n"
+    "    jz      .Lret\n"
+    /* 1..3 bytes: first, last, and middle byte (middle may coincide) */
+    "    movzbl  (%rsi), %ecx\n"
+    "    movzbl  -1(%rsi,%rdx), %r8d\n"
+    "    mov     %rdx, %r10\n"
+    "    shr     $1, %rdx\n"              /* n=1 -> 0, n=2 -> 1, n=3 -> 1 */
+    "    movzbl  (%rsi,%rdx), %r9d\n"
+    "    mov     %cl, (%rdi)\n"
+    "    mov     %r9b, (%rdi,%rdx)\n"
+    "    mov     %r8b, -1(%rdi,%r10)\n"   /* last byte stored after the middle */
+    "    ret\n"
+    ".Lbetween_4_7:\n"
+    "    mov     (%rsi), %ecx\n"
+    "    mov     -4(%rsi,%rdx), %r8d\n"
+    "    mov     %ecx, (%rdi)\n"
+    "    mov     %r8d, -4(%rdi,%rdx)\n"
+    "    ret\n"
+    ".Lbetween_8_16:\n"
+    "    mov     (%rsi), %rcx\n"
+    "    mov     -8(%rsi,%rdx), %r8\n"
+    "    mov     %rcx, (%rdi)\n"
+    "    mov     %r8, -8(%rdi,%rdx)\n"
+    ".Lret:\n"
+    "    ret\n"
+    ".Lgt16:\n"
+    "    cmp     $64, %rdx\n"
+    "    ja      .Lgt64\n"
+    "    movdqu  (%rsi), %xmm0\n"
+    "    movdqu  -16(%rsi,%rdx), %xmm1\n"
+    "    cmp     $32, %rdx\n"
+    "    jbe     .Lstore2\n"
+    "    movdqu  16(%rsi), %xmm2\n"
+    "    movdqu  -32(%rsi,%rdx), %xmm3\n"
+    "    movdqu  %xmm2, 16(%rdi)\n"
+    "    movdqu  %xmm3, -32(%rdi,%rdx)\n"
+    ".Lstore2:\n"
+    "    movdqu  %xmm0, (%rdi)\n"
+    "    movdqu  %xmm1, -16(%rdi,%rdx)\n"
+    "    ret\n"
+    ".Lgt64:\n"
+    /* Save the last 64 bytes up front, then loop over aligned blocks. */
+    "    movdqu  -64(%rsi,%rdx), %xmm4\n"
+    "    movdqu  -48(%rsi,%rdx), %xmm5\n"
+    "    movdqu  -32(%rsi,%rdx), %xmm6\n"
+    "    movdqu  -16(%rsi,%rdx), %xmm7\n"
+    "    lea     (%rdi,%rdx), %r10\n"      /* r10 = end of dst */
+    "    movdqu  (%rsi), %xmm0\n"          /* head block, stored last */
+    "    movdqu  16(%rsi), %xmm1\n"
+    "    movdqu  32(%rsi), %xmm2\n"
+    "    movdqu  48(%rsi), %xmm3\n"
+    "    mov     %rdi, %r9\n"
+    "    add     $64, %r9\n"
+    "    and     $-64, %r9\n"              /* r9 = first 64-aligned dst > dst */
+    "    mov     %r9, %rcx\n"
+    "    sub     %rdi, %rcx\n"             /* bytes consumed by the head: 1..64 */
+    "    add     %rcx, %rsi\n"             /* src advances by the same */
+    "    lea     -64(%r10), %r11\n"        /* r11 = loop limit */
+    "    cmp     %r11, %r9\n"
+    "    jae     .Lfinish\n"
+    ".p2align 4\n"
+    ".Lloop:\n"
+    "    movdqu  (%rsi), %xmm8\n"
+    "    movdqu  16(%rsi), %xmm9\n"
+    "    movdqu  32(%rsi), %xmm10\n"
+    "    movdqu  48(%rsi), %xmm11\n"
+    "    movdqa  %xmm8, (%r9)\n"
+    "    movdqa  %xmm9, 16(%r9)\n"
+    "    movdqa  %xmm10, 32(%r9)\n"
+    "    movdqa  %xmm11, 48(%r9)\n"
+    "    add     $64, %rsi\n"
+    "    add     $64, %r9\n"
+    "    cmp     %r11, %r9\n"
+    "    jb      .Lloop\n"
+    ".Lfinish:\n"
+    "    movdqu  %xmm4, -64(%r10)\n"
+    "    movdqu  %xmm5, -48(%r10)\n"
+    "    movdqu  %xmm6, -32(%r10)\n"
+    "    movdqu  %xmm7, -16(%r10)\n"
+    "    movdqu  %xmm0, (%rdi)\n"
+    "    movdqu  %xmm1, 16(%rdi)\n"
+    "    movdqu  %xmm2, 32(%rdi)\n"
+    "    movdqu  %xmm3, 48(%rdi)\n"
+    "    ret\n"
+    ".size fc_copy, .-fc_copy\n"
+
+    ".globl fc_crc32c\n"
+    ".type  fc_crc32c, @function\n"
+    ".p2align 5\n"
+    "fc_crc32c:\n"
+    "    mov     %edi, %eax\n"             /* running crc */
+    "    test    %rdx, %rdx\n"
+    "    jz      .Lcrc_done\n"
+    /* byte loop until rsi is 8-aligned or the data runs out */
+    ".Lhead:\n"
+    "    test    $7, %sil\n"
+    "    jz      .Lqwords\n"
+    "    crc32b  (%rsi), %eax\n"
+    "    inc     %rsi\n"
+    "    dec     %rdx\n"
+    "    jnz     .Lhead\n"
+    "    ret\n"
+    ".Lqwords:\n"
+    "    mov     %rdx, %rcx\n"
+    "    shr     $3, %rcx\n"
+    "    jz      .Ltail\n"
+    ".p2align 4\n"
+    ".Lq:\n"
+    "    crc32q  (%rsi), %rax\n"           /* 64-bit form zero-extends result */
+    "    add     $8, %rsi\n"
+    "    dec     %rcx\n"
+    "    jnz     .Lq\n"
+    "    and     $7, %rdx\n"
+    ".Ltail:\n"
+    "    test    %rdx, %rdx\n"
+    "    jz      .Lcrc_done\n"
+    ".Lt:\n"
+    "    crc32b  (%rsi), %eax\n"
+    "    inc     %rsi\n"
+    "    dec     %rdx\n"
+    "    jnz     .Lt\n"
+    ".Lcrc_done:\n"
+    "    ret\n"
+    ".size fc_crc32c, .-fc_crc32c\n"
+);
+
+void *fc_copy(void *dst, const void *src, size_t n);
+uint32_t fc_crc32c(uint32_t crc, const void *buf, size_t n);
+
+/* Bitwise reference: reflected polynomial 0x82F63B78, no tricks. */
+static uint32_t ref_crc32c(uint32_t crc, const uint8_t *p, size_t n)
+{
+    while (n--) {
+        crc ^= *p++;
+        for (int k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0x82F63B78u & (0u - (crc & 1u)));
+    }
+    return crc;
+}
+
+static uint64_t rng_state = 0x9E3779B97F4A7C15ull;
+
+static uint8_t next_byte(void)
+{
+    /* xorshift64*; good enough to avoid accidental self-similarity */
+    rng_state ^= rng_state >> 12;
+    rng_state ^= rng_state << 25;
+    rng_state ^= rng_state >> 27;
+    return (uint8_t)((rng_state * 0x2545F4914F6CDD1Dull) >> 56);
+}
+
+static int check_copy(size_t n, size_t dst_off, size_t src_off)
+{
+    enum { GUARD = 128 };
+    size_t total = n + 2 * GUARD + 64;
+    uint8_t *a = malloc(total + 64), *b = malloc(total + 64);
+    if (!a || !b) { perror("malloc"); exit(2); }
+
+    uint8_t *src = a + GUARD + src_off;
+    uint8_t *dst = b + GUARD + dst_off;
+    for (size_t i = 0; i < total + 64; i++) { a[i] = next_byte(); b[i] = 0xA5; }
+
+    void *ret = fc_copy(dst, src, n);
+    int bad = (ret != dst) || memcmp(dst, src, n) != 0;
+
+    /* the guard bytes on both sides of dst must be untouched */
+    for (size_t i = 1; i <= GUARD && !bad; i++)
+        bad = dst[-(ptrdiff_t)i] != 0xA5 || dst[n + i - 1] != 0xA5;
+
+    free(a); free(b);
+    return bad;
+}
+
+int main(void)
+{
+    int failures = 0;
+
+    /* Every length up to 300, all 16 relative alignments of dst vs src. */
+    for (size_t n = 0; n <= 300; n++)
+        for (size_t d = 0; d < 16; d++)
+            for (size_t s = 0; s < 16; s += 3)
+                if (check_copy(n, d, s)) {
+                    printf("copy FAIL n=%zu dst+%zu src+%zu\n", n, d, s);
+                    failures++;
+                }
+
+    /* A few large sizes, including ones that are 63/65 off a power of 2. */
+    size_t big[] = { 4095, 4096, 4097, 65535, 65537, 1u << 20, (1u << 20) + 63 };
+    for (size_t i = 0; i < sizeof big / sizeof big[0]; i++)
+        if (check_copy(big[i], 5, 11)) {
+            printf("copy FAIL large n=%zu\n", big[i]);
+            failures++;
+        }
+
+    /* Published check value: CRC-32C("123456789") == 0xE3069283. */
+    const char *vec = "123456789";
+    uint32_t got = ~fc_crc32c(0xFFFFFFFFu, vec, 9);
+    if (got != 0xE3069283u) {
+        printf("crc FAIL check vector: got %08X\n", got);
+        failures++;
+    }
+
+    /* Random buffers and misaligned starts against the bitwise reference. */
+    uint8_t buf[2048];
+    for (size_t i = 0; i < sizeof buf; i++) buf[i] = next_byte();
+    for (size_t off = 0; off < 9; off++)
+        for (size_t n = 0; n + off < 1200; n += 7) {
+            uint32_t want = ref_crc32c(0xFFFFFFFFu, buf + off, n);
+            uint32_t have = fc_crc32c(0xFFFFFFFFu, buf + off, n);
+            if (want != have) {
+                printf("crc FAIL off=%zu n=%zu want=%08X have=%08X\n",
+                       off, n, want, have);
+                failures++;
+            }
+        }
+
+    /* Incremental use: splitting a buffer must not change the result. */
+    uint32_t whole = fc_crc32c(0xFFFFFFFFu, buf, 1000);
+    uint32_t part = fc_crc32c(0xFFFFFFFFu, buf, 333);
+    part = fc_crc32c(part, buf + 333, 667);
+    if (whole != part) {
+        printf("crc FAIL split\n");
+        failures++;
+    }
+
+    if (failures == 0)
+        puts("fastcopy: all checks passed");
+    else
+        printf("fastcopy: %d failures\n", failures);
+    return failures != 0;
+}

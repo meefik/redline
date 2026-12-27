@@ -1,0 +1,269 @@
+# frozen_string_literal: true
+
+require "json"
+require "digest"
+require "time"
+require "forwardable"
+
+# Parcelwise::Importer reads supplier price lists in several formats and turns
+# them into normalised catalogue updates. A price list arrives as a file from a
+# supplier; the importer detects its dialect, maps each row onto a common
+# structure, validates it, and reports what would change before anything is
+# written.
+#
+# The code is split in three layers:
+#
+#   * Dialects know how to read one file format and yield raw hashes.
+#   * Normaliser converts a raw hash into a CatalogueRow, or an Issue.
+#   * Importer coordinates the two and builds a Report.
+module Parcelwise
+  module Importer
+    # A problem found on a particular line of a supplier file.
+    Issue = Struct.new(:line, :severity, :message, keyword_init: true) do
+      def to_s
+        "line #{line}: #{severity}: #{message}"
+      end
+
+      def error?
+        severity == :error
+      end
+    end
+
+    # A single validated product price.
+    CatalogueRow = Struct.new(:sku, :title, :price_cents, :currency, :available,
+                              :valid_from, keyword_init: true) do
+      def fingerprint
+        Digest::SHA256.hexdigest([sku, price_cents, currency, available].join("|"))[0, 16]
+      end
+    end
+
+    class UnknownDialect < StandardError
+      def initialize(name)
+        super("no dialect matches #{name.inspect}")
+      end
+    end
+
+    # --- Dialects ----------------------------------------------------------
+
+    # Base class: subclasses implement .detect? and #each_record.
+    class Dialect
+      include Enumerable
+
+      def self.registry
+        @registry ||= []
+      end
+
+      def self.inherited(subclass)
+        super
+        Dialect.registry << subclass
+      end
+
+      def self.detect(sample)
+        registry.find { |klass| klass.detect?(sample) } or
+          raise UnknownDialect, sample.lines.first.to_s.strip[0, 40]
+      end
+
+      def initialize(text)
+        @text = text
+      end
+
+      def each(&block)
+        return enum_for(:each) unless block
+
+        each_record { |line, hash| block.call([line, hash]) }
+      end
+    end
+
+    # Pipe separated values with a header row, favoured by older suppliers.
+    class PipeDialect < Dialect
+      def self.detect?(sample)
+        first = sample.lines.first.to_s
+        first.count("|") >= 3 && !first.start_with?("{", "[")
+      end
+
+      def each_record
+        rows = @text.each_line.map(&:chomp).reject(&:empty?)
+        header = rows.shift.to_s.split("|").map { |h| h.strip.downcase }
+        rows.each_with_index do |row, index|
+          cells = row.split("|", -1).map(&:strip)
+          yield index + 2, header.zip(cells).to_h
+        end
+      end
+    end
+
+    # One JSON object per line.
+    class JsonLinesDialect < Dialect
+      def self.detect?(sample)
+        sample.lines.first.to_s.strip.start_with?("{")
+      end
+
+      def each_record
+        @text.each_line.with_index(1) do |line, number|
+          next if line.strip.empty?
+
+          begin
+            yield number, JSON.parse(line)
+          rescue JSON::ParserError => e
+            yield number, { "__error__" => "invalid JSON (#{e.message[0, 40]})" }
+          end
+        end
+      end
+    end
+
+    # --- Normalisation -----------------------------------------------------
+
+    class Normaliser
+      PRICE_FORMAT = /\A(?<whole>\d{1,9})(?:[.,](?<frac>\d{1,2}))?\z/.freeze
+      SKU_FORMAT   = /\A[A-Z0-9][A-Z0-9\-]{2,23}\z/.freeze
+      CURRENCIES   = %w[EUR GBP USD SEK NOK DKK].freeze
+      TRUE_WORDS   = %w[1 y yes true in_stock].freeze
+
+      def initialize(default_currency:, today: Date.today)
+        @default_currency = default_currency
+        @today = today
+      end
+
+      # Returns [row_or_nil, issues].
+      def call(line, raw)
+        issues = []
+        return [nil, [issue(line, :error, raw["__error__"])]] if raw.key?("__error__")
+
+        sku = raw["sku"].to_s.strip.upcase
+        issues << issue(line, :error, "invalid sku #{sku.inspect}") unless SKU_FORMAT.match?(sku)
+
+        price = parse_price(raw["price"])
+        issues << issue(line, :error, "unreadable price #{raw['price'].inspect}") if price.nil?
+
+        currency = (raw["currency"] || @default_currency).to_s.upcase
+        unless CURRENCIES.include?(currency)
+          issues << issue(line, :error, "unsupported currency #{currency}")
+        end
+
+        title = raw["title"].to_s.strip
+        if title.empty?
+          issues << issue(line, :warning, "empty title, keeping the existing one")
+        elsif title.length > 120
+          issues << issue(line, :warning, "title truncated to 120 characters")
+          title = title[0, 120]
+        end
+
+        return [nil, issues] if issues.any?(&:error?)
+
+        row = CatalogueRow.new(
+          sku: sku,
+          title: title,
+          price_cents: price,
+          currency: currency,
+          available: TRUE_WORDS.include?(raw["available"].to_s.strip.downcase),
+          valid_from: parse_date(raw["valid_from"]) || @today
+        )
+        [row, issues]
+      end
+
+      private
+
+      def issue(line, severity, message)
+        Issue.new(line: line, severity: severity, message: message)
+      end
+
+      def parse_price(value)
+        match = PRICE_FORMAT.match(value.to_s.strip)
+        return nil unless match
+
+        frac = match[:frac].to_s.ljust(2, "0")
+        match[:whole].to_i * 100 + frac.to_i
+      end
+
+      def parse_date(value)
+        return nil if value.nil? || value.to_s.strip.empty?
+
+        Date.iso8601(value.to_s.strip)
+      rescue ArgumentError
+        nil
+      end
+    end
+
+    # --- Report ------------------------------------------------------------
+
+    class Report
+      extend Forwardable
+      def_delegators :@rows, :size, :each
+
+      attr_reader :rows, :issues, :duplicates
+
+      def initialize(rows, issues, duplicates)
+        @rows = rows
+        @issues = issues
+        @duplicates = duplicates
+      end
+
+      def errors
+        issues.select(&:error?)
+      end
+
+      def ok?
+        errors.empty?
+      end
+
+      def summary
+        format("%d rows, %d errors, %d warnings, %d duplicates dropped",
+               rows.size, errors.size, issues.size - errors.size, duplicates.size)
+      end
+
+      # Compares against the current catalogue (a Hash of sku => fingerprint) and
+      # buckets rows into created, changed and unchanged.
+      def diff(current)
+        buckets = { created: [], changed: [], unchanged: [] }
+        rows.each do |row|
+          known = current[row.sku]
+          bucket = if known.nil? then :created
+                   elsif known == row.fingerprint then :unchanged
+                   else :changed
+                   end
+          buckets[bucket] << row
+        end
+        buckets
+      end
+    end
+
+    # --- Entry point -------------------------------------------------------
+
+    # Reads text, detects its dialect and returns a Report. When a SKU appears
+    # more than once the last occurrence wins, which matches how suppliers
+    # append corrections to the end of a file.
+    def self.run(text, default_currency: "EUR")
+      dialect = Dialect.detect(text).new(text)
+      normaliser = Normaliser.new(default_currency: default_currency)
+
+      by_sku = {}
+      issues = []
+      duplicates = []
+
+      dialect.each do |line, raw|
+        row, found = normaliser.call(line, raw)
+        issues.concat(found)
+        next unless row
+
+        duplicates << by_sku[row.sku] if by_sku.key?(row.sku)
+        by_sku[row.sku] = row
+      end
+
+      Report.new(by_sku.values, issues, duplicates)
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  sample = <<~PRICELIST
+    sku|title|price|currency|available|valid_from
+    ab-1001|Copper kettle, 1.5 litre|34,90|EUR|yes|2026-12-01
+    ab-1002|Oak trivet|12.5|EUR|no|
+    ab-1002|Oak trivet, large|14.00|EUR|yes|
+    bad sku|Broken row|9.99|EUR|yes|
+  PRICELIST
+
+  report = Parcelwise::Importer.run(sample)
+  puts report.summary
+  report.issues.each { |i| puts "  #{i}" }
+  report.rows.each { |r| puts "  #{r.sku} #{r.price_cents} #{r.currency} #{r.fingerprint}" }
+end

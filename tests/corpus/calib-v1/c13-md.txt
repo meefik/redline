@@ -1,0 +1,179 @@
+# Dataset Card: HARBOR-TIDE-12
+
+*A twelve-year record of hourly water level, temperature and salinity from seven harbour moorings.*
+
+| Field | Value |
+|-------|-------|
+| Version | 2.1.0 |
+| Maintainers | Coastal Observation Group, Vesterhavn Institute |
+| Contact | data-stewards (at) vesterhavn.example |
+| Licence | CC BY 4.0 (attribution required) |
+| Size | 1.9 GB compressed, 6.4 GB uncompressed |
+| Time span | 2012-03-01 to 2024-02-29 |
+| Update policy | one release a year, in March; older versions stay available |
+
+## 1. Summary
+
+HARBOR-TIDE-12 collects readings from seven sensor moorings in and around a
+mid-sized commercial harbour. Each mooring carries a pressure gauge for
+water level, a thermistor and a conductivity cell. The files are meant for
+research on tides, storm surge and estuarine mixing, and for training and
+testing forecasting models. It is not intended for navigation, and nobody
+should plan a ship's draught from it.
+
+The data were collected by the institute's own staff using instruments
+serviced twice a year. Nothing in the set describes people. The only personal
+information that ever touched the pipeline was the names of technicians in
+maintenance logs, and those were removed before release.
+
+## 2. Contents
+
+```
+harbor-tide-12/
+  README.md
+  CHANGELOG.md
+  stations.csv              one row per mooring
+  readings/
+    M01.parquet ... M07.parquet
+  flags/
+    M01_flags.parquet ... M07_flags.parquet
+  maintenance.csv           sensor swaps, recalibrations, relocations
+  schema.json
+```
+
+### 2.1 Stations
+
+| Code | Name | Latitude | Longitude | Depth of sensor (m) | Notes |
+|------|------|----------|-----------|---------------------|-------|
+| M01 | Outer breakwater | 57.1204 | 8.2231 | 4.1 | exposed to open sea |
+| M02 | Fairway buoy | 57.1388 | 8.2502 | 6.0 | moved 200 m north in 2017 |
+| M03 | Grain quay | 57.1517 | 8.2810 | 3.2 | near dredged basin |
+| M04 | Ferry pier | 57.1562 | 8.2933 | 2.7 | strong boat-wake signal |
+| M05 | River mouth | 57.1649 | 8.3120 | 2.1 | freshwater influence |
+| M06 | Marina | 57.1593 | 8.3321 | 1.8 | sheltered |
+| M07 | Upper basin | 57.1710 | 8.3455 | 1.5 | installed 2015 |
+
+All coordinates use WGS 84. M07 has no data before October 2015.
+
+### 2.2 Reading columns
+
+| Column | Type | Unit | Description |
+|--------|------|------|-------------|
+| `time` | timestamp (UTC) | | start of the hour the reading summarises |
+| `level_m` | float32 | metres | water level above the harbour chart datum |
+| `level_sd` | float32 | metres | standard deviation of the 1 Hz samples in the hour |
+| `temp_c` | float32 | degrees Celsius | water temperature |
+| `sal_psu` | float32 | practical salinity units | derived from conductivity and temperature |
+| `n_samples` | int16 | | number of 1 Hz samples used (max 3600) |
+
+Missing values are encoded as NaN, never as sentinel numbers. A row exists
+for every hour in a station's active span, whether or not a reading was
+obtained.
+
+### 2.3 Flag files
+
+Each reading has a quality flag stored separately so that you can choose your
+own tolerance.
+
+| Flag | Meaning |
+|------|---------|
+| 0 | passed all automatic checks |
+| 1 | suspect: failed a range or spike check but may be real |
+| 2 | bad: sensor fault confirmed by maintenance log |
+| 3 | interpolated: value filled over a gap of at most 3 hours |
+| 9 | missing |
+
+## 3. How the data were produced
+
+1. Raw 1 Hz samples are logged on the mooring and offloaded by radio each day.
+2. A cleaning script averages valid samples per hour. An hour with fewer than
+   1,800 valid samples gets flag 1, and one with fewer than 300 gets flag 9.
+3. Level is referenced to chart datum using surveyed benchmark heights.
+   Benchmarks were resurveyed in 2018 after a quay repair, so M03 and M04 carry
+   a documented 0.031 m step on 2018-06-12. The release does **not** remove
+   it, because that is a decision for the analyst; the step is listed in
+   `maintenance.csv`.
+4. Salinity uses the standard practical salinity equations.
+5. Automatic checks: level outside −1.5 to 4.0 m; temperature outside −2 to
+   32 degrees; a one-hour change greater than 1.2 m in level; salinity
+   outside 0 to 40.
+
+## 4. Splits
+
+For modelling convenience the repository recommends this fixed split by
+time, not random sampling, because random hourly splits leak information
+between neighbouring hours.
+
+| Split | From | To | Share of hours |
+|-------|------|----|----------------|
+| train | 2012-03-01 | 2020-12-31 | 73.6% |
+| validation | 2021-01-01 | 2022-06-30 | 12.4% |
+| test | 2022-07-01 | 2024-02-29 | 14.0% |
+
+The test span includes the surge of December 2023, the largest in the record
+(peak 2.84 m at M01). A model that has never seen a surge that large will do
+badly on it, and that is a fair thing to measure.
+
+## 5. Intended uses
+
+- Harmonic analysis of tidal constituents.
+- Short-range water level forecasting, with or without meteorological inputs
+  from other sources.
+- Studying the lag between outer and upper harbour tides.
+- Testing anomaly-detection methods, using flags 1 and 2 as weak labels.
+
+## 6. Known limitations
+
+- **Boat wakes** at M04 raise `level_sd` during ferry hours. Do not read that
+  as wave height.
+- **Biofouling** slowly drifts the conductivity cell. Salinity at M06 and M07
+  rises by about 0.15 PSU per year between cleanings and falls back after
+  each service visit; see the maintenance table.
+- **Datum steps** as in Section 3.
+- **Gaps** are concentrated in winter storms, when sensors are most likely to
+  fail, so complete-case analyses undersample the events most worth studying.
+- **Spatial coverage** is one harbour. Do not assume the statistics transfer
+  to open coasts or to harbours with a different tidal range.
+
+## 7. Example: loading and filtering
+
+```python
+import pandas as pd
+
+reads = pd.read_parquet("readings/M01.parquet")
+flags = pd.read_parquet("flags/M01_flags.parquet")
+
+df = reads.merge(flags, on="time")
+good = df[df["flag_level"] == 0].set_index("time")
+
+# Mean daily range of the tide, in metres
+daily = good["level_m"].resample("1D").agg(lambda s: s.max() - s.min())
+print(daily.describe())
+```
+
+## 8. Ethical and legal notes
+
+The harbour authority permitted publication of the readings. Station
+positions are public in the harbour's own charts. The set contains no
+information about vessels or their movements, although a careful analyst
+might guess a ferry timetable from the wake signal at M04; this was judged
+harmless since the timetable is published.
+
+## 9. Citation
+
+> Coastal Observation Group (2024). *HARBOR-TIDE-12: hourly water level,
+> temperature and salinity from seven harbour moorings, 2012 to 2024*,
+> version 2.1.0. Vesterhavn Institute data repository.
+
+## 10. Version history
+
+| Version | Date | Change |
+|---------|------|--------|
+| 1.0.0 | 2019-03 | first release, five stations, 2012 to 2018 |
+| 1.1.0 | 2020-03 | added M06 and M07, fixed a time-zone error at M02 |
+| 2.0.0 | 2023-03 | new flag scheme, readings stored as Parquet |
+| 2.1.0 | 2024-03 | added 2023 data, corrected M05 salinity drift, December 2023 surge included |
+
+Questions, bug reports and corrections are welcome through the maintainers'
+contact address above. Please include the station code, the timestamp and
+the file version.

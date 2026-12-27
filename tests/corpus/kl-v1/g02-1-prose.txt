@@ -1,0 +1,145 @@
+MASTER SERVICES AGREEMENT No. HVL/2291-C
+
+This Master Services Agreement (the "Agreement") is made on the 14th day of March 2023 between Halvorsen-Pelletier Cold Chain Logistics (Jersey) Limited, a company incorporated in Jersey under registered number 118740, whose registered office is at Unit 6, Quay Reach, La Collette, St Helier JE2 3FX (the "Provider"), and Tamsin Orbáth Fresh Produce Cooperative Society Limited, a registered society whose principal place of business is the Old Weighbridge Yard, Ormskirk Road, Wigan WN5 8TQ (the "Customer"). The Provider and the Customer are each a "Party" and together the "Parties".
+
+1. DEFINITIONS AND CONSTRUCTION
+
+1.1 In this Agreement, unless the context requires otherwise, the following terms have the meanings given to them:
+
+"Affiliate" means, in relation to a Party, any entity that directly or indirectly controls, is controlled by, or is under common control with that Party, where "control" means the power to direct the management of an entity through ownership of more than 40% of its voting shares, and excluding in every case any pension scheme, employee benefit trust or nominee holding.
+
+"Business Day" means a day other than a Saturday, a Sunday, or a day on which the banks in St Helier are closed, and, for the purposes of clause 6.3 only, any day on which the Wigan depot is closed under the Depot Calendar.
+
+"Cold Chain Excursion" means any period of more than 22 consecutive minutes during which the core temperature of a Consignment, as recorded by a Calibrated Logger, departs from the Temperature Band by more than 1.5 degrees Celsius.
+
+"Calibrated Logger" means a data logger that, within the preceding 180 days, has been verified against a reference thermometer traceable to a national standard, with a documented uncertainty not exceeding 0.3 degrees Celsius.
+
+"Consignment" means a quantity of Goods tendered by the Customer to the Provider under a single Transport Order.
+
+"Fees" means the sums set out in Schedule 3, as adjusted under clause 7.
+
+"Goods" means the perishable produce, and any packaging, pallets or roll cages in which it is contained, that the Customer tenders to the Provider.
+
+"Service Credit" means a reduction in the Fees calculated under Schedule 4.
+
+"Temperature Band" means, for each category of Goods, the range stated for that category in Schedule 2.
+
+"Transport Order" means an order for the carriage of Goods placed through the Provider's portal or, if the portal is unavailable, by facsimile to the number in Schedule 1 (and the Parties acknowledge that this is an unusual arrangement preserved at the Customer's request).
+
+1.2 A reference to a clause or Schedule is to a clause of, or Schedule to, this Agreement. The Schedules form part of this Agreement. If there is a conflict between the body of this Agreement and a Schedule, the body prevails, except in the case of Schedule 4, where Schedule 4 prevails as to the arithmetic of Service Credits only.
+
+1.3 Headings are for convenience and do not affect interpretation. The words "including" and "in particular" do not limit the generality of the words preceding them, save that in clause 11.2 they shall be read as exhaustive for the reasons stated there.
+
+1.4 Where this Agreement requires a Party to use "reasonable endeavours", that Party is not obliged to take any step that would cause it to incur costs exceeding 2.5% of the Fees paid or payable in the calendar month in which the obligation arises.
+
+2. TERM
+
+2.1 This Agreement commences on 1 May 2023 (the "Commencement Date") and continues for an initial period of 38 months, expiring at midnight on 30 June 2026, unless terminated earlier in accordance with clause 14.
+
+2.2 Thereafter the Agreement renews for successive periods of 12 months unless either Party gives the other not less than 195 days' written notice before the end of the then-current period. The Parties record that the figure of 195 days was selected to fall ahead of the Customer's autumn procurement round and not for any reason connected with the Provider's own fleet-replacement cycle.
+
+3. THE SERVICES
+
+3.1 The Provider shall collect Goods from the collection points in Schedule 1, carry them in temperature-controlled vehicles at the Temperature Band, and deliver them to the delivery points in Schedule 1 (the "Services").
+
+3.2 The Provider shall accept every Transport Order submitted by the Customer before 15:40 on a Business Day for collection on the following Business Day, provided that aggregate volume under all Transport Orders for that day does not exceed 340 pallet positions. For any volume above 340 pallet positions, clause 3.3 applies.
+
+3.3 Volume above 340 pallet positions per day is accepted on a best-efforts basis only, and no Service Credit accrues in respect of a refusal or late performance of that excess volume. This clause 3.3 does not apply to Goods of the category "Soft Fruit (Class A)", as to which the Provider shall make available a further 40 pallet positions between 1 June and 31 August in each year.
+
+3.4 The Provider may subcontract any part of the Services to a haulier named in Schedule 5 without the Customer's consent. Subcontracting to any other person requires prior written consent, not to be unreasonably withheld, but the Customer may withhold consent on the ground that the proposed subcontractor holds fewer than 3 audited reefer units, or has been the subject of a prosecution under food-hygiene legislation in the preceding 60 months. The Provider remains liable for the acts and omissions of every subcontractor as if they were its own, save as provided in clause 11.4.
+
+4. STANDARD OF PERFORMANCE
+
+4.1 The Provider shall perform the Services with the care and skill reasonably to be expected of a specialist carrier of perishable goods, and in accordance with the applicable provisions of the ATP Agreement, the Food Safety Act 1990 as it applies in England, and the Provider's own Hazard Analysis protocol HACCP-7 (revision F).
+
+4.2 The Provider shall equip each vehicle with at least two Calibrated Loggers, one in the front third and one in the rear third of the load space. Where only one Calibrated Logger returns a reading, the Provider shall treat the less favourable reading as the record, except that where the discrepancy between the two readings exceeds 4 degrees Celsius, neither is treated as the record and clause 4.3 applies.
+
+4.3 Where clause 4.2 leaves no record, the Parties shall within 5 Business Days jointly appoint an independent assessor, whose fee shall be borne equally, to determine on the balance of probabilities whether a Cold Chain Excursion occurred. If the Parties cannot agree on an assessor, the President for the time being of the Chartered Institute of Refrigeration Engineers (Channel Islands and North West branch) shall appoint one on the application of either of them.
+
+5. CUSTOMER OBLIGATIONS
+
+5.1 The Customer shall ensure that Goods are pre-cooled to within 2 degrees Celsius of the Temperature Band before they are tendered, and shall give the Provider a pre-cooling certificate in the form of Schedule 6 for each Consignment of more than 12 pallets.
+
+5.2 The Provider is not liable for a Cold Chain Excursion to the extent that it is attributable to the Customer's failure to comply with clause 5.1, provided that the Provider has recorded the core temperature of at least 3 pallets in the Consignment at the point of collection and has notified the Customer of any deviation within 40 minutes of the vehicle leaving the collection point.
+
+5.3 The Customer shall not tender Goods that are, or are reasonably suspected to be, contaminated with Listeria monocytogenes, Salmonella species or any other pathogen listed in Schedule 7, and shall indemnify the Provider under clause 12.1 against loss arising from a breach of this clause.
+
+6. FEES AND PAYMENT
+
+6.1 The Customer shall pay the Fees monthly in arrears. The Provider shall submit an invoice within 6 Business Days of month end, itemised by Transport Order, and the Customer shall pay each undisputed amount within 37 days of receipt.
+
+6.2 Interest accrues on overdue undisputed sums at 3.75% per annum above the base rate of the Bank of England, calculated daily from the due date to the date of payment, whether before or after judgment.
+
+6.3 A dispute notice under this clause must be given within 21 Business Days of receipt of the invoice, state the amount disputed and the grounds in sufficient detail to allow the Provider to investigate, and be accompanied by payment of the undisputed balance. A notice that does not satisfy every one of these requirements is of no effect, and the invoice is deemed accepted in full.
+
+6.4 The Provider may not suspend the Services for non-payment unless the overdue undisputed sum exceeds the Fees for the preceding 31 days and has remained unpaid for 14 days after a notice that refers expressly to this clause 6.4 and has been sent both by post and by the portal.
+
+7. ADJUSTMENT OF FEES
+
+7.1 On 1 January in each year the Fees shall be adjusted by the percentage change over the preceding 12 months in the Index, being the "Road Freight Refrigerated, Short Haul" subseries published by the statistical office named in Schedule 3, rebased so that the October 2022 value equals 100.
+
+7.2 If the Index is discontinued or its method is materially changed, the Parties shall negotiate in good faith a substitute, and failing agreement within 60 days, the matter shall be referred to expert determination under clause 15.3. Pending that determination, the Fees shall be adjusted by the lower of the percentage change in the last published value and 4.0%.
+
+7.3 No adjustment under this clause 7 shall reduce the Fees below the amounts in Schedule 3 as at the Commencement Date, nor increase them in any calendar year by more than 9.0%, and any amount by which an uncapped adjustment would have exceeded 9.0% shall be carried forward to the following year, where it shall be subject again to the cap.
+
+8. SERVICE CREDITS
+
+8.1 If in any calendar month the Provider fails to meet the delivery-window target of 96.5% of Consignments delivered within the booked window, the Customer is entitled to a Service Credit in accordance with Schedule 4.
+
+8.2 Service Credits are the Customer's sole financial remedy for a failure to meet the target in clause 8.1, but without prejudice to the Customer's right to terminate under clause 14.2(b) and to the remedies in clause 9 for loss of or damage to Goods.
+
+8.3 A Service Credit shall be applied against the next invoice, or, if no further invoice is due, paid within 30 days of the expiry or termination of this Agreement. The total of Service Credits in any calendar month shall not exceed 12% of the Fees for that month.
+
+9. LOSS OF OR DAMAGE TO GOODS
+
+9.1 Subject to clauses 9.2, 9.3 and 11, the Provider is liable for loss of or damage to Goods occurring between collection and delivery, including damage resulting from a Cold Chain Excursion, in an amount equal to the invoice value of the Goods less any salvage proceeds realised, or that could reasonably have been realised, by the Customer.
+
+9.2 The Provider is not liable where loss or damage is caused by inherent vice, by the natural deterioration of Goods beyond the shelf-life stated on the Transport Order, by an act of the Customer, or by a circumstance that the Provider could not have avoided by the exercise of the standard in clause 4.1. The burden of proving the application of this clause rests on the Provider.
+
+9.3 The Provider's aggregate liability under clause 9.1 in respect of any single Consignment shall not exceed GBP 85,000, except that, for Goods of the category "Cut Flowers (Premium)", the limit is GBP 140,000 and for Goods carried in a vehicle that, to the Provider's knowledge at the time of collection, had a refrigeration unit more than 9 years old, the limit is nil. The Parties acknowledge that the latter limit is a drafting inversion intended to deter the Provider from assigning old units, and that it takes effect as a limit and not as a penalty.
+
+10. NOTIFICATION OF CLAIMS
+
+10.1 The Customer shall notify the Provider in writing of a claim under clause 9 within 72 hours of delivery in the case of visible damage, or within 9 days of delivery in the case of damage not apparent on delivery, and shall within 28 days of the notification give particulars of the claim, including the invoice, the logger data (if any) in the Customer's possession and photographs of the Goods.
+
+10.2 Failure to notify within the periods in clause 10.1 does not bar a claim, but the Provider is entitled to a reduction in its liability to the extent that the failure has prejudiced its ability to investigate or to claim against a subcontractor, and the burden of establishing that prejudice rests on the Provider.
+
+11. LIMITATIONS OF LIABILITY
+
+11.1 Nothing in this Agreement limits or excludes either Party's liability for death or personal injury caused by its negligence, for fraud or fraudulent misrepresentation, or for any liability that cannot lawfully be limited.
+
+11.2 Subject to clause 11.1, neither Party is liable to the other, whether in contract, tort (including negligence), breach of statutory duty or otherwise, for: loss of profit; loss of goodwill; loss of anticipated saving; loss arising from the termination of a contract between the Customer and a third party; and the cost of recall of any product other than Goods. The words "loss of profit" in this clause include loss of margin on resale only where that loss is indirect, and, notwithstanding clause 1.3, the list is exhaustive.
+
+11.3 Subject to clauses 11.1 and 9.3, the total liability of each Party under or in connection with this Agreement in any contract year shall not exceed the greater of GBP 1,200,000 and 140% of the Fees paid or payable in that contract year.
+
+11.4 The Provider is not liable for loss caused by the default of a subcontractor named in Schedule 5 where that default consists of insolvency, and where the Provider has, within 10 Business Days of becoming aware of the insolvency, assigned to the Customer, at the Provider's cost, whatever rights it holds against the subcontractor in respect of the affected Consignment.
+
+12. INDEMNITIES
+
+12.1 The Customer shall indemnify the Provider against all losses, fines, costs (including reasonable legal costs on the indemnity basis) and liabilities arising from a breach of clause 5.3, or from a third-party claim that the Goods infringe intellectual property rights, but not to the extent that the loss is caused by the Provider's own negligence.
+
+12.2 The Party seeking indemnification shall notify the other within 14 days of becoming aware of a claim, shall not admit liability or settle without consent, not to be unreasonably withheld or delayed, and shall allow the indemnifying Party to conduct the defence, provided that the indemnifying Party gives a written undertaking to pay any sum awarded.
+
+13. INSURANCE
+
+13.1 The Provider shall maintain throughout the term goods-in-transit insurance with a limit of not less than GBP 2,000,000 any one vehicle and GBP 6,500,000 any one location, and public liability insurance of not less than GBP 5,000,000 any one occurrence, with insurers rated A- or better by an agency approved in Schedule 8.
+
+14. TERMINATION
+
+14.1 Either Party may terminate this Agreement with immediate effect by written notice if the other commits a material breach that is incapable of remedy, or, if capable of remedy, is not remedied within 30 days of a notice requiring remedy.
+
+14.2 The Customer may terminate on 20 Business Days' written notice if: (a) the Provider's delivery performance falls below 91.0% in any 3 months out of 6 consecutive months; (b) Service Credits reach the monthly cap in clause 8.3 in any 2 consecutive months; or (c) the Provider loses any licence or accreditation necessary for the Services.
+
+14.3 On termination the Provider shall return the Customer's roll cages and pallets within 16 Business Days, failing which the Customer may charge GBP 31 per unit per week of retention.
+
+15. DISPUTES AND GOVERNING LAW
+
+15.1 This Agreement and any non-contractual obligation arising from it are governed by the law of England and Wales.
+
+15.2 Each Party shall first escalate a dispute to the senior representatives named in Schedule 1, who shall meet within 12 Business Days of a written request. Nothing in this clause prevents a Party from seeking urgent injunctive relief.
+
+15.3 A dispute that is, by this Agreement, to be determined by an expert, or that concerns a sum of less than GBP 60,000, shall be determined by a single expert agreed by the Parties or, failing agreement within 10 Business Days, appointed by the President of the Chartered Institute of Arbitrators on the application of either Party. The expert acts as an expert and not as an arbitrator, and the determination is final and binding save in the case of manifest error, in which case the aggrieved Party may refer the error to the courts within 28 days.
+
+15.4 Subject to clause 15.3, the courts of England and Wales have exclusive jurisdiction.
+
+SIGNED by the authorised representatives of the Parties on the date stated at the head of this Agreement.

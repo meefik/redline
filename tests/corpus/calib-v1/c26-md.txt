@@ -1,0 +1,141 @@
+# Lanternwick: Game Design Document
+
+**Version:** 0.7 (vertical slice)
+**Owner:** Odalys Brenner, design lead
+**Last reviewed:** the Thursday before the second playtest weekend
+**Status:** living document, open for comments from the whole team
+
+## 1. One-paragraph pitch
+
+Lanternwick is a cozy puzzle-exploration game for one player. You play the new keeper of a crooked lighthouse on a foggy island, and each night you must relight a chain of smaller lamps scattered across the cliffs, marshes and fishing sheds before the fog rolls in. There is no combat and no failure state that deletes progress. The tension comes from a clock (the fog advances every few minutes of real time) and from routing: lamps need oil, wicks and sometimes a bit of cleverness, and you can only carry so much.
+
+## 2. Design pillars
+
+These are the tie-breakers. When two good ideas conflict, the pillar that appears first in this list wins.
+
+1. **Gentle pressure.** The player should feel busy, never punished. If a rule makes someone sigh and quit, we cut the rule.
+2. **Every path teaches something.** A shortcut that skips a mechanic is allowed only if the player still sees the mechanic once.
+3. **Small world, deep familiarity.** The island is about four minutes across on foot. We would rather the player learns every stone than crosses a hundred new ones.
+4. **Readable at a glance.** A lit lamp, an unlit lamp and a damaged lamp must be distinguishable in greyscale at 720p on a handheld.
+
+## 3. Core loop
+
+| Phase | Duration | What the player does | What the game does |
+|---|---|---|---|
+| Dusk | 1 min | Plans the route on the chart table | Shows fog forecast, lamp states, weather |
+| Night | 8-12 min | Walks the island, relights lamps, solves local puzzles | Advances the fog front, spawns small events |
+| Dawn | 1 min | Reads the log, spends earned brass | Saves the game, unlocks the next chart |
+
+The loop repeats for twelve nights. A night is "won" when at least seven of the nine lamps are lit as the fog arrives, and there is a bronze, silver and gold tier for eight, nine and nine plus the optional beacon.
+
+### 3.1 The fog
+
+The fog is a moving wall defined by a single scalar, `fogX`, the distance in tiles from the western cliff. It advances at a base speed of 0.18 tiles per second, scaled by the weather modifier below. Any lamp east of `fogX` is "clear"; any lamp west of it is "engulfed" and goes dark unless its **ward** upgrade has been purchased.
+
+| Weather | Fog speed multiplier | Notes |
+|---|---|---|
+| Still | 0.7x | Tutorial nights only |
+| Drizzle | 1.0x | Default |
+| Sea mist | 1.3x | Oil burns faster, see 4.2 |
+| Gale | 1.0x | Fog is slow but wicks blow out randomly |
+
+### 3.2 Carrying
+
+The keeper has a satchel with six slots. Items stack to three, except oil flasks, which do not stack, and glass chimneys, which break if the player sprints while carrying more than one. This is deliberate: it makes the sprint button a decision rather than a default.
+
+## 4. Systems
+
+### 4.1 Lamps
+
+Each lamp is a small state machine:
+
+```
+Cold -> Primed -> Lit -> (Guttering) -> Lit | Cold
+  ^                         |
+  +---- Damaged <-----------+
+```
+
+- **Cold:** no oil, no flame.
+- **Primed:** has oil and a wick, needs a flame source.
+- **Lit:** produces a light radius and counts toward the night's score.
+- **Guttering:** oil below 15 percent. The lamp flickers and plays a low creak, giving the player roughly twenty seconds of warning.
+- **Damaged:** a cracked chimney. It must be replaced before it can be primed again.
+
+### 4.2 Oil economy
+
+Oil is the main resource. The island has three sources, each with a different feel:
+
+1. The **cistern** beside the lighthouse: unlimited, but far from most lamps.
+2. **Flotsam barrels** on the beach: random, one or two per night, give four flasks.
+3. **The distillery shed:** converts three fish guts into one flask, available from night five.
+
+Burn rate per lamp is 1 flask per 4 minutes in drizzle, rising to 1 per 3 minutes in sea mist. Calculation lives in `LampFuel.cs` and is covered by unit tests; please do not hand-tune numbers in scenes.
+
+### 4.3 Puzzles
+
+Every lamp has one local puzzle, and puzzles are intended to take between 20 and 90 seconds. A selection from the current build:
+
+- **The Rusted Hatch (lamp 3):** a hatch whose winch handle is on a different cliff. Teaches that the island rewards looking back at things you walked past.
+- **Tidal Stair (lamp 5):** a stair submerged at high tide. The tide schedule is on the chart table, so the planning phase pays off.
+- **Echo Well (lamp 7):** drop a pebble and count the seconds to learn the depth, then choose the matching rope length. Pure observation, no text.
+- **Moth Orchard (lamp 8):** lamps attract moths that, in the orchard, will carry the flame for you if you leave the lantern door open. The only puzzle that uses a living system as a tool.
+
+## 5. Progression and economy
+
+The player earns **brass** at dawn: 10 per lit lamp, doubled for a gold tier. Brass buys upgrades from the old catalogue found in the lighthouse's lower room.
+
+| Upgrade | Cost | Effect |
+|---|---|---|
+| Ward charm | 60 | One lamp survives engulfing, once per night |
+| Deeper satchel | 90 | +2 slots |
+| Oilskin cloak | 45 | Rain no longer slows walking |
+| Brass lens | 120 | Lit lamps count for a larger light radius |
+| Spyglass | 75 | Shows lamp state from a distance |
+
+We expect a first-time player to afford roughly one upgrade per night, and the catalogue is sized so that no one can buy everything before night ten. Completionists get a second pass on night twelve.
+
+## 6. Controls
+
+- **Left stick / WASD:** move
+- **Hold sprint:** run (breaks chimneys, see 3.2)
+- **Interact:** pick up, place, light
+- **Chart:** opens the map, pauses the fog only during dusk
+- **Whistle:** calls the dog, Pilchard, who can carry one item between two points you mark
+
+Pilchard is the most-requested feature of the first playtest. He is not controllable beyond the whistle, because we do not want a second game inside this one.
+
+## 7. Art and audio direction
+
+- Palette: desaturated blues and greens for fog, a single warm amber for anything lit. If it is amber, it matters.
+- Silhouettes before detail. Lamps have the same footprint, differing by roof shape.
+- Audio: sparse. A cello drone that rises as the fog nears; a wind chime motif per lamp, so a player can tell which lamps are lit with their eyes closed.
+
+## 8. Known risks
+
+1. **Pacing in nights 4 to 6.** Testers reported a mid-game lull. Mitigation: bring the distillery forward and add a small narrative event in night 5.
+2. **Fog legibility.** The fog front is subtle in daylight-bright rooms. We are testing a thin amber line at the edge.
+3. **Chimney breakage frustration.** Three testers broke chimneys and blamed the game. We now show a tooltip the first time and add a subtle audio cue when sprinting while carrying.
+4. **Scope.** Twelve nights times nine lamps is 108 puzzles. We plan to ship eight unique mechanics and reuse them with new layouts, as in 4.3.
+
+## 9. Open questions
+
+- Should the dog be able to refuse to fetch in a gale? It adds charm but also feels like a bug.
+- Is a three-tier score too "gamey" for a cozy game? One option is a quiet lighthouse log entry instead of medals.
+- Do we want a photo mode on launch, or after launch?
+
+## 10. Milestones
+
+| Date | Milestone | Exit criteria |
+|---|---|---|
+| End of month | Vertical slice | Nights 1 to 3 playable, fog, three lamp types |
+| +6 weeks | Alpha | All twelve nights, placeholder audio |
+| +12 weeks | Beta | Final art, controller support, localisation hooks |
+| +16 weeks | Release candidate | Zero known crash bugs, achievements tested |
+
+*Feedback goes in the comments or in the design channel. Please cite the pillar you are arguing from.*
+
+## 11. Accessibility
+
+- All puzzle solutions must be possible without colour perception alone; lamp state is also shown by shape (flame, ember, crack).
+- Subtitles for every spoken line, with adjustable size from 100 to 200 percent.
+- The fog speed can be scaled from 50 to 100 percent in the options menu, with no effect on medals.

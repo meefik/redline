@@ -1,0 +1,158 @@
+# Weekly "Project Heron" sync, Thurs, notes (mine, messy, sorry)
+
+> attendees: Odalys, Kwabena, Priyanka (late, 10 min), Bo-ram, Lucan (joined from a car, audio terrible), me. Fenwick was SUPPOSED to be here. wasn't. see item 4.
+> scribe: me. if something's wrong, edit it, don't DM me.
+
+## 0. before we started (the first 8 minutes, which were not about Heron)
+
+- Odalys' mic: "can you hear me" x6
+- Kwabena's dog
+- argument about whether the `staging-2` box is "ours" or "infra's". Resolved: nobody's. it's cursed. *do not deploy to it* (written on a post-it, on Bo-ram's monitor, in red)
+- someone (Lucan?) said the coffee machine on 3 is "making a noise like a goose". tracked as **COFFEE-1**, not assigned
+
+## 1. status, round robin
+
+### Odalys (ingest)
+
+- parser rewrite is ~80%. the remaining 20% is "the weird files"
+  - weird file class A: UTF-16 with BOM, but BOM is in the *middle* (!!) because upstream concatenates
+  - weird file class B: dates in `DD.MM.YY` where YY=00 means 2000 or 1900 depending on the vendor. vendor list is in `ingest/vendors.yaml`, need a column `epoch_pivot`
+  - class C: "none of the above, ask Priyanka"
+- blocked on: Kwabena's schema change (see item 3)
+- ETA: "Friday-ish". Kwabena: "Friday-ish is Tuesday". Odalys: "Friday-ish is Friday-ish"
+
+### Kwabena (schema / db)
+
+- `events_v3` migration plan is written, NOT reviewed
+- he wants to rename `ts` -> `event_ts` and `ts_local` -> `local_ts`. Bo-ram: "inconsistent". Kwabena: "I know. it's fine." (????)
+- partitioning: by day, not by week, reason: the week partitions got **2.3 GB** and the planner stopped using the index
+  - Bo-ram asked "how do you know the planner stopped" -> Kwabena: ran `EXPLAIN (ANALYZE, BUFFERS)`, seq scan on 4 of 7 partitions
+  - ACTION: Kwabena to paste the plan in #heron-db. he says he already did. he did not.
+- one more thing: the `payload` column is `jsonb` and somebody (not naming) put a 40 MB blob in a row. it's in partition 2024-11-07. Kwabena wants to quarantine that row
+
+### Priyanka (late, joined at ~10:12)
+
+- missed the first part. asked for summary. got three conflicting summaries
+- her status: "the scoring thing works but I don't love how it works"
+  - translation: tests pass, she doesn't trust them
+  - she wrote a property test, found a bug where `score()` returns `NaN` if all inputs are the same value (variance = 0 -> division). fix is a one-liner, `max(var, 1e-9)`, she's debating whether 1e-9 is "principled"
+  - Lucan: "it's a dog's breakfast either way, ship it". Priyanka: "ugh ok"
+- she also wants to deprecate `legacy_score()`. nobody remembers who calls it. **ACTION** grep the monorepo (Bo-ram volunteered, then said "actually someone else", then said "no ok me")
+
+### Bo-ram (API + infra glue)
+
+- the `/v2/rank` endpoint p95 is 640 ms, target 250 ms
+- profile shows 70% in JSON serialization of a thing that's mostly floats
+  - tried `orjson`: -180 ms
+  - tried streaming: broke the client, reverted
+  - proposal: return fewer decimals. 6 -> 4. Odalys: "the finance people will riot". Kwabena: "finance doesn't call /v2/rank". Bo-ram: "finance calls everything"
+- DECISION (sort of): ship `orjson`, hold off on decimals, ask finance. owner: Bo-ram
+- also mentioned: the load balancer idle timeout is 60s and one client holds connections for 61s. lol. "can't be a coincidence"
+
+### Lucan (from the car)
+
+- [audio: "..the thing... on the bridge... can't... hear..."]
+- what I got: he's on the vendor call with Marenko Analytics on Monday, wants us to send "the 3 questions"
+- the 3 questions (reconstructed from chat, Lucan can correct):
+  1. do they really support delta feeds or just say they do
+  2. what's the max rows per request (docs say 10k, rep said "mostly 10k")
+  3. will they sign the data-processing addendum without "negotiating" for 6 weeks
+- he asked us to also add a 4th question and then the call dropped
+
+## 2. the big argument (queue vs. cron, again)
+
+Everyone has Opinions. summary of positions:
+
+| person | position | reason (as stated) | how loudly |
+|---|---|---|---|
+| Odalys | cron | "it's boring, boring is good" | 4/10 |
+| Kwabena | queue | "retries, backpressure, observability" | 7/10 |
+| Bo-ram | queue, but *later* | "no new infra before Q3" | 5/10 |
+| Priyanka | doesn't care | "just pick one" | 2/10 |
+| Lucan | [static] | | ? |
+| me | cron now, queue after we measure | see below | 6/10 |
+
+My argument, for the record:
+
+1. we run ~40 jobs/day. that is not a queue-shaped problem
+2. the "retries" argument is real but `tenacity` in a wrapper gets us 80%
+3. we've been burned by a queue before (the **Pelican incident**, see `postmortems/2023-pelican.md`; if you've not read it, read it. it's short, you'll wince)
+4. BUT: if the volume goes 10x (partner feed), cron falls over. at which point:
+   - move the *scheduler* to something with leases (not necessarily a queue)
+   - keep jobs idempotent *now* so migration is cheap
+   - i.e. the real action item is "make jobs idempotent", not "pick infra"
+
+**Outcome:** cron stays until the partner feed is real. Kwabena: "fine, but I'm putting it in writing that I said queue." Noted. Done. Written.
+
+## 3. schema change vs. parser
+
+- Odalys is blocked on `events_v3`, Kwabena says he can't merge before review, nobody has reviewed because nobody has been *asked* to review
+- Priyanka volunteered, then quietly un-volunteered when she saw the diff is 600 lines
+- compromise: split the PR into
+  - (a) pure rename + partition change, ~150 lines, **Priyanka reviews**
+  - (b) the `payload` quarantine logic, ~300 lines, **Bo-ram reviews**
+  - (c) the rest, Odalys reviews *after*, because it's the part that touches her code anyway
+- timing: (a) by Monday, (b) by Wednesday, (c) "when it's done"
+- gotcha, Kwabena: the rename requires a short lock on `events_v2` for the view swap. he estimates < 2s. Bo-ram wants it in a maintenance window. Kwabena: "2 seconds". Bo-ram: "2 seconds in your head". They'll decide in Slack. (they won't)
+
+```sql
+-- the swap, as drafted (NOT final, do not run)
+BEGIN;
+  ALTER TABLE events_v2 RENAME TO events_v2_old;
+  CREATE VIEW events_v2 AS
+    SELECT id, ts AS event_ts, ts_local AS local_ts, payload
+    FROM events_v3;
+COMMIT;
+-- TODO(kwabena): what happens to the open cursors? ask Bo-ram
+```
+
+## 4. where is Fenwick
+
+- Fenwick didn't show up and didn't post. we have a bus-factor problem: Fenwick is the only person who knows how the `reconcile` job picks which of two conflicting rows wins
+- Odalys thinks it's "latest timestamp wins". Kwabena thinks it's "highest `source_rank`". Bo-ram thinks it's "whichever one the code reads first, which is a hash order thing, which is a bug"
+- ACTION: ask Fenwick to write it down. owner: me. and since "ask Fenwick" has failed before, **backup plan:** read `reconcile.py` line ~200 on Friday and write it up ourselves. owner: Priyanka (she agreed, grudgingly, "if it's less than 300 lines")
+- side note: it's 412 lines. i checked. don't tell her yet
+
+## 5. smaller things (rapid fire)
+
+- [ ] rotate the staging API key (it's in a screenshot in the wiki; somebody screenshotted a terminal) **-> Bo-ram, today**
+- [ ] check if `libfoo` 2.x has fixed the memory leak. (Kwabena: "it fixed *a* memory leak")
+- [ ] update the on-call rota, someone's name is spelled wrong in the doc and it's been wrong for 3 weeks (Odalys: "it's *Lucan* not *Lukan*." Lucan: "I have been Lukan for 3 weeks.")
+- [x] fix the cursed Grafana panel that shows latency in "furlongs" (turns out units were set to `furlong/fortnight` on purpose, as a joke, by someone who left in 2022)
+- [ ] offsite voting: options are
+  - bowling
+  - a boat (Kwabena's cousin has a boat, it's "mostly seaworthy")
+  - a "problem-solving escape room" (Bo-ram: "no")
+  - nothing, go home early (carried by acclamation, then vetoed by Odalys as "not a real option")
+- [ ] **COFFEE-1** (the goose)
+
+## 6. action items (the real list, copy this)
+
+| # | owner | what | due |
+|---|---|---|---|
+| 1 | Kwabena | paste the EXPLAIN plan in #heron-db | today |
+| 2 | Kwabena | split `events_v3` PR into (a)(b)(c) | Fri |
+| 3 | Priyanka | review (a) | Mon |
+| 4 | Bo-ram | review (b); ship `orjson`; ask finance about decimals | Wed |
+| 5 | Bo-ram | rotate the staging key | today |
+| 6 | Bo-ram | grep monorepo for `legacy_score()` | Fri |
+| 7 | Priyanka | fix the `NaN` thing, `max(var, 1e-9)` (or something more principled) | Fri |
+| 8 | Priyanka | read `reconcile.py` and write up the conflict rule | Fri (soft) |
+| 9 | Odalys | `epoch_pivot` column in `vendors.yaml` | when blocked clears |
+| 10 | me | ask Fenwick to document reconcile | today (will fail) |
+| 11 | me | send Lucan the Marenko questions in writing | tonight |
+| 12 | Lucan | the 4th question | "(lost in the dropout)" |
+| 13 | **everyone** | make jobs idempotent, one per week, tracked in `docs/idempotency.md` | ongoing |
+
+## 7. things I'm not sure I understood
+
+- Kwabena said something about "the *other* ts" and then everyone nodded. I did not nod. what other ts
+- Odalys: "unless the thing on the thing is still in the thing". context lost. I think she meant the feature flag `ingest.v2_enabled`? I'm assuming so. **verify**
+- Priyanka at 10:41 said "we should just do what Heron did", but which Heron. there's the project, the old service, and Linus's cat
+- there was a part about "the license"? Lucan? maybe it was about the vendor thing
+
+## 8. next meeting
+
+- Thursday, same time. Fenwick, if you're reading this: please
+- agenda seeds: queue-vs-cron (no, we're done, don't reopen it), reconcile rule, did the goose get fixed
+- someone bring a better mic. Lucan, if you must be in a car, be in a *parked* car

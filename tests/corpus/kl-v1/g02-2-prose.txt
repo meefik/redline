@@ -1,0 +1,75 @@
+IN THE COURT OF APPEAL OF THE REPUBLIC OF NORTHERN MARRAN
+CIVIL DIVISION
+
+Case No. CA-CIV-0417/2024
+Neutral citation: [2025] NMCA Civ 63
+
+BETWEEN:
+
+KESTREL & BRANNOCH FISHERIES (PROPRIETARY) LIMITED — Appellant
+
+and
+
+THE HARBOUR COMMISSIONERS OF PORT ANWYL — First Respondent
+
+and
+
+IDRIS VANTHOORN (suing as personal representative of the estate of Corliss Vanthoorn, deceased) — Second Respondent
+
+Heard on 9, 10 and 13 June 2025. Judgment handed down on 28 August 2025.
+
+Before: Presiding Justice Oduya-Mallory, Justice Fenwick-Aaltonen, and Justice Rhys Teasdale (dissenting).
+
+JUDGMENT OF THE COURT, delivered by Presiding Justice Oduya-Mallory (Justice Fenwick-Aaltonen concurring)
+
+Introduction
+
+1. On the night of 3 February 2021 the trawler Marguerite Ostrander, owned by the Appellant, struck the submerged north footing of the old Fenner Mole at Port Anwyl while returning to her berth in conditions of ebb tide and moderate fog. She did not sink. Her skipper, Corliss Vanthoorn, was thrown against the wheelhouse bulkhead and died of a head injury some eleven hours later. The principal question on this appeal is whether the First Respondent, the statutory body that administers the harbour, owed a duty to vessels using the approaches to mark or to warn of a hazard that its own surveyor had recorded on a chart nineteen months earlier and had not removed from its working file.
+
+2. The trial judge, Mrs Justice Kolbrún Ashgrove-Pym, found that the Commissioners were in breach of a duty of care and apportioned fault 55% to the Commissioners, 35% to the Appellant, and 10% to the deceased. The Appellant appeals the apportionment, and contends in the alternative that the whole of the fault lay with the Commissioners. The Commissioners cross-appeal on duty. The Second Respondent, who sues for the benefit of dependants, supports the judgment and the figure of 10%, which he says is too high.
+
+The facts
+
+3. The Fenner Mole was built in 1911 as a breakwater and was abandoned as a working structure in 1962, when the outer harbour was re-dredged to a charted depth of 6.4 metres. Its seaward end was demolished to a level approximately 2.1 metres below chart datum. The north footing, a mass of cemented rubble about 14 metres long, was not touched. A survey in July 2019 by Mr Hamish Lindqvist-Tarn, the Commissioners' junior surveyor, recorded the footing at 1.8 metres below datum and recommended a cardinal buoy. The recommendation was entered on the survey sheet and in a spreadsheet, row 212, in a column headed "Status". The entry in the column read "Pending Board". It was never put before the Board.
+
+4. The reason was found by the trial judge to be administrative and not deliberate. The Board's agenda in the autumn of 2019 was occupied by a dispute over pilotage tariffs. In January 2020 Mr Lindqvist-Tarn left the employment of the Commissioners. His successor, Ms Ottoline Raczka, was handed the spreadsheet but not the sheets themselves, and in the course of a migration to a new database the "Status" column was replaced by a "Priority" column in which every historic row was set to the default value "3". A priority of 3 attracted no action. The judge found as a fact that if the row had been entered as "1" a buoy would have been in place within 31 days.
+
+5. On the night in question the Appellant's skipper was carrying a chart supplied by the Commissioners through an authorised agent, the 2018 edition, which showed the Fenner Mole as "Remains (dangerous at low water)". The trial judge found, and it is not now challenged, that the notation was legible but small, and that the Appellant had not issued its crews with the Commissioners' own Notice to Mariners 14/2019, which in terms warned of reduced clearance. The skipper was also, the judge found, running at 8.6 knots, against a company standing instruction of 6 knots in the inner approaches, and without the second radar, which had been reported defective on 29 January and not repaired.
+
+The law
+
+6. The Commissioners accept that they owed a duty of care in respect of the physical works they carry out in the harbour. They deny that this extends to a failure to act upon a hazard that they did not create. Their reliance is upon the line of authority beginning with Pelletreau v Dunmore Water Board [1987] NMLR 211, in which Chief Justice Haldane-Ng held that a statutory power, as distinct from a duty, did not ground liability for a failure to exercise it unless the claimant had in fact relied upon the likelihood of its exercise, or the defendant had by its own conduct created the dependency.
+
+7. We accept the proposition as stated. We do not accept that it disposes of this case. In Pelletreau the claimant's land was flooded by water from a source the Board had not constructed and which it had no knowledge was dangerous. Here the Commissioners had constructed the foundation of the hazard in the sense that, by their predecessors' demolition in 1962, they had converted a charted wall into an uncharted obstruction. They had for fifty-eight years published a chart. They had, in July 2019, actual knowledge of the specific danger, and a specific recommendation of a specific remedy. These are the very facts which Chief Justice Haldane-Ng in Pelletreau, at 226, identified as the exception when he spoke of a body that "has taken the matter into its own hands".
+
+8. Counsel for the Commissioners, Ms Adaeze Brotherton KC, relied in the alternative on Crowhurst Marine Insurance v Selby Pier Trustees [2003] NMCA 17, where this court said that a harbour authority was not an insurer of the safety of every vessel in its waters. We agree, and nothing in this judgment is to the contrary. The duty we find is narrow: it is a duty, once the authority has actual knowledge of a specific hazard in a charted approach and has recorded a decision that a warning is warranted, to take reasonable steps to see that the decision is carried into effect within a reasonable time. We note that in Crowhurst the authority had no knowledge of the wreck on which the plaintiff's vessel grounded.
+
+9. The Commissioners also submitted that to recognise such a duty would expose public bodies to liability whenever an internal recommendation lies unactioned in a file. That is not, we think, a consequence. The recommendation here was not a casual suggestion. It was made by a qualified surveyor in a formal sheet, it identified the position by co-ordinates, it described the depth, and it was the only recommendation on the sheet to which the surveyor attached the word "urgent". A body that creates a system for recording hazards cannot disclaim responsibility for the system's operation by pointing out that the law does not require it to have one.
+
+The apportionment
+
+10. Whether the trial judge erred in apportioning fault requires us to ask whether her figures fell outside the range within which a reasonable tribunal might have settled. The test is that stated in Dalgleish v Ruan Tug & Lighterage Co [1996] NMCA 44, at paragraph 31: an appellate court will not interfere with an apportionment merely because it would itself have arrived at a different figure, and will do so only where the trial judge has misdirected herself or arrived at a figure that is plainly wrong.
+
+11. The Appellant says the judge made two errors. The first is that she treated the speed of the vessel as relevant only to the Appellant's share and not to causation as between the Commissioners and the Appellant. We do not understand the distinction. A vessel proceeding at 6 knots rather than 8.6 would, on the evidence of the Commissioners' own expert, Captain Sunniva Delacroix-Imhoff, have had stopping distance shorter by roughly a third, and the judge accepted that the vessel might still have struck the footing, but at a speed at which the skipper's injury was unlikely to have been fatal. That is the very basis on which she attributed 35% to the Appellant.
+
+12. The second error is alleged in the treatment of the Notice to Mariners. The Appellant says that the Commissioners cannot rely on a notice they did not themselves distribute to the Appellant's vessel. The finding was that the Notice was sent to the Appellant's registered office on 2 September 2019 and signed for by a person whose name is illegible on the receipt. It is not suggested that the receipt was falsified. The Appellant's argument comes to this: that a corporation does not know what a clerk at its door has signed for. That is not the law. The point is relevant to the Appellant's fault, not to the Commissioners', and we see no misdirection.
+
+13. We do however differ from the trial judge on one matter. The deceased was found to bear 10% of the fault, on the footing that as skipper he chose the speed. The standing instruction of 6 knots was in a company manual to which the evidence showed no skipper had been referred in the preceding four years. The judge accepted evidence from three other skippers that the practice in the fleet was to proceed at between 8 and 9 knots. A man cannot be at fault in failing to observe an instruction that is, in practice, treated by his employer as lapsed. We would reduce his share to 4%, and, for that reason alone, allow the appeal in part to the extent of redistributing 6% to the Appellant, who as employer bears responsibility for the practice. The Appellant's share is accordingly 41%, the deceased's 4%, and the Commissioners' remains 55%.
+
+14. The effect on the Second Respondent's claim is small. A claim by dependants under the Fatal Accidents Act 1974 is reduced by the contributory fault of the deceased, but not by the fault of an employer, against whom the claimants may seek contribution only if they join them. We note that the Appellant is the employer and is already a party.
+
+Disposal
+
+15. The appeal is allowed in part, as set out in paragraph 13. The cross-appeal is dismissed. We invite written submissions on costs, not exceeding 1,500 words each, within 21 days.
+
+DISSENTING JUDGMENT OF JUSTICE TEASDALE
+
+16. I regret that I cannot agree. I would allow the cross-appeal and hold that no duty arose.
+
+17. My colleagues' reasoning proceeds from a premise that Pelletreau recognised an exception where a body has "taken the matter into its own hands". But the passage at 226 must be read with what follows it at 227, in which the Chief Justice said that the exception is confined to cases in which the body "has begun the work and abandoned it half-done". A recommendation in a file is not work begun. The Commissioners never put a buoy in the water, never ordered one, and never told any mariner it would be done. The July 2019 recommendation was a private communication between two employees.
+
+18. The authorities do not support the narrow duty described by the majority. Not one of Pelletreau, Crowhurst or the decision of this court in Mbeki-Ranford v Tollgate Pilotage Authority [2011] NMCA 8 found a duty to give effect to an intention. In Mbeki-Ranford at paragraph 40, Justice Haldane-Ng's successor on the bench said, in terms that I find hard to put aside, that "a public body's good intentions are not a species of undertaking". To hold otherwise is, I fear, to penalise the body that keeps records. The body that kept none would escape. A rule of that kind rewards ignorance.
+
+19. There is a further difficulty. The Commissioners' 2018 chart was supplied through a private agent and carried the notation "dangerous at low water". The question whether a mariner is entitled to rely on a chart that contains a warning, however small, is not the same question as whether the Commissioners owed a duty to supplement it. The skipper's vessel arrived at the Mole on an ebb tide, at a state that put the footing at barely 1.4 metres below the keel at the draught recorded. It was a place where, on the Appellant's own case, no responsible mariner at that speed would have gone without the second radar.
+
+20. For these reasons I would allow the cross-appeal, set aside the finding of duty, and dismiss the claim against the Commissioners. If, contrary to my view, a duty exists, I would regard the figure of 55% as too high given the Appellant's failures, and would not interfere with the 10% attributed to the deceased, because the skipper alone, in the end, put his hand on the throttle.

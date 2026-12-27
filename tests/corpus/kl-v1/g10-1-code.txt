@@ -1,0 +1,304 @@
+"""seqtools: small, dependency-free helpers for sequence work.
+
+Contains a FASTA reader, a canonical k-mer counter, and a global aligner
+with affine gap penalties (Gotoh's three-matrix formulation).  Run the file
+directly to execute the built-in tests.
+"""
+
+import io
+import sys
+import unittest
+from collections import Counter
+from typing import Dict, Iterator, List, Optional, TextIO, Tuple
+
+COMPLEMENT = str.maketrans("ACGTacgtNn", "TGCAtgcaNn")
+NEG_INF = float("-inf")
+
+
+# ---------------------------------------------------------------- FASTA ----
+
+def parse_fasta(handle: TextIO) -> Iterator[Tuple[str, str]]:
+    """Yield (identifier, sequence) pairs from an open text handle.
+
+    The identifier is the first whitespace-delimited token after '>'.
+    Blank lines are ignored; sequence characters are upper-cased and any
+    internal whitespace removed.  A file whose first non-blank line is not a
+    header raises ValueError, because silently dropping orphan sequence
+    lines has bitten people before.
+    """
+    name: Optional[str] = None
+    chunks: List[str] = []
+    for lineno, raw in enumerate(handle, start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(">"):
+            if name is not None:
+                yield name, "".join(chunks)
+            fields = line[1:].split(None, 1)
+            if not fields:
+                raise ValueError("line %d: empty FASTA header" % lineno)
+            name = fields[0]
+            chunks = []
+        else:
+            if name is None:
+                raise ValueError("line %d: sequence before first header" % lineno)
+            chunks.append("".join(line.split()).upper())
+    if name is not None:
+        yield name, "".join(chunks)
+
+
+def write_fasta(records: Dict[str, str], handle: TextIO, width: int = 60) -> None:
+    """Write records, wrapping sequence lines at `width` characters."""
+    if width < 1:
+        raise ValueError("width must be positive")
+    for name, seq in records.items():
+        handle.write(">%s\n" % name)
+        for i in range(0, len(seq), width):
+            handle.write(seq[i:i + width] + "\n")
+
+
+# ---------------------------------------------------------------- k-mers ---
+
+def reverse_complement(seq: str) -> str:
+    return seq.translate(COMPLEMENT)[::-1]
+
+
+def canonical(kmer: str) -> str:
+    """Lexicographically smaller of a k-mer and its reverse complement."""
+    rc = reverse_complement(kmer)
+    return kmer if kmer <= rc else rc
+
+
+def count_kmers(seq: str, k: int, canonicalise: bool = False) -> Counter:
+    """Count k-mers in `seq`, skipping any window that contains a non-ACGT base.
+
+    A rolling validity counter avoids rescanning each window: `bad` holds the
+    number of ambiguous characters currently inside the window.
+    """
+    if k < 1:
+        raise ValueError("k must be at least 1")
+    seq = seq.upper()
+    counts: Counter = Counter()
+    if len(seq) < k:
+        return counts
+    valid = set("ACGT")
+    bad = sum(1 for c in seq[:k] if c not in valid)
+    for i in range(len(seq) - k + 1):
+        if i > 0:
+            if seq[i - 1] not in valid:
+                bad -= 1
+            if seq[i + k - 1] not in valid:
+                bad += 1
+        if bad == 0:
+            kmer = seq[i:i + k]
+            counts[canonical(kmer) if canonicalise else kmer] += 1
+    return counts
+
+
+def jaccard_kmers(a: str, b: str, k: int) -> float:
+    """Jaccard similarity of the canonical k-mer sets of two sequences."""
+    sa = set(count_kmers(a, k, True))
+    sb = set(count_kmers(b, k, True))
+    if not sa and not sb:
+        return 1.0
+    return len(sa & sb) / len(sa | sb)
+
+
+# ------------------------------------------------------------- alignment ---
+
+def align_global(a: str, b: str, match: int = 2, mismatch: int = -3,
+                 gap_open: int = -5, gap_extend: int = -1) -> Tuple[int, str, str]:
+    """Needleman-Wunsch with affine gaps.
+
+    A gap of length n costs gap_open + (n - 1) * gap_extend, so `gap_open`
+    already includes the first gap position.  Three matrices are filled:
+      M[i][j]  best score ending with a[i-1] aligned to b[j-1]
+      X[i][j]  best score ending with a[i-1] against a gap (deletion from b)
+      Y[i][j]  best score ending with b[j-1] against a gap (insertion)
+    Returns (score, aligned_a, aligned_b) with '-' marking gaps.  Ties are
+    broken in favour of M, then X, then Y, so output is deterministic.
+    """
+    n, m = len(a), len(b)
+    M = [[NEG_INF] * (m + 1) for _ in range(n + 1)]
+    X = [[NEG_INF] * (m + 1) for _ in range(n + 1)]
+    Y = [[NEG_INF] * (m + 1) for _ in range(n + 1)]
+    M[0][0] = 0
+    for i in range(1, n + 1):
+        X[i][0] = gap_open + (i - 1) * gap_extend
+    for j in range(1, m + 1):
+        Y[0][j] = gap_open + (j - 1) * gap_extend
+
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            s = match if a[i - 1] == b[j - 1] else mismatch
+            M[i][j] = s + max(M[i - 1][j - 1], X[i - 1][j - 1], Y[i - 1][j - 1])
+            X[i][j] = max(M[i - 1][j] + gap_open,
+                          X[i - 1][j] + gap_extend,
+                          Y[i - 1][j] + gap_open)
+            Y[i][j] = max(M[i][j - 1] + gap_open,
+                          Y[i][j - 1] + gap_extend,
+                          X[i][j - 1] + gap_open)
+
+    mats = {"M": M, "X": X, "Y": Y}
+    state = max("MXY", key=lambda t: (mats[t][n][m], -"MXY".index(t)))
+    score = mats[state][n][m]
+
+    out_a: List[str] = []
+    out_b: List[str] = []
+    i, j = n, m
+    while i > 0 or j > 0:
+        if state == "M":
+            s = match if a[i - 1] == b[j - 1] else mismatch
+            prev = mats["M"][i][j] - s
+            out_a.append(a[i - 1])
+            out_b.append(b[j - 1])
+            i, j = i - 1, j - 1
+            state = next(t for t in "MXY" if mats[t][i][j] == prev)
+        elif state == "X":
+            cur = X[i][j]
+            out_a.append(a[i - 1])
+            out_b.append("-")
+            if cur == X[i - 1][j] + gap_extend:
+                state = "X"
+            elif cur == M[i - 1][j] + gap_open:
+                state = "M"
+            else:
+                state = "Y"
+            i -= 1
+        else:
+            cur = Y[i][j]
+            out_a.append("-")
+            out_b.append(b[j - 1])
+            if cur == Y[i][j - 1] + gap_extend:
+                state = "Y"
+            elif cur == M[i][j - 1] + gap_open:
+                state = "M"
+            else:
+                state = "X"
+            j -= 1
+    return int(score), "".join(reversed(out_a)), "".join(reversed(out_b))
+
+
+def identity(aln_a: str, aln_b: str) -> float:
+    """Fraction of alignment columns where both residues agree (gaps count)."""
+    if len(aln_a) != len(aln_b):
+        raise ValueError("aligned strings differ in length")
+    if not aln_a:
+        return 0.0
+    same = sum(1 for x, y in zip(aln_a, aln_b) if x == y and x != "-")
+    return same / len(aln_a)
+
+
+def rescore(aln_a: str, aln_b: str, match: int = 2, mismatch: int = -3,
+            gap_open: int = -5, gap_extend: int = -1) -> int:
+    """Recompute an alignment's score independently of the DP tables."""
+    total = 0
+    in_gap_a = in_gap_b = False
+    for x, y in zip(aln_a, aln_b):
+        if x == "-":
+            total += gap_extend if in_gap_a else gap_open
+            in_gap_a, in_gap_b = True, False
+        elif y == "-":
+            total += gap_extend if in_gap_b else gap_open
+            in_gap_a, in_gap_b = False, True
+        else:
+            total += match if x == y else mismatch
+            in_gap_a = in_gap_b = False
+    return total
+
+
+# ------------------------------------------------------------------ tests --
+
+class FastaTests(unittest.TestCase):
+    def test_roundtrip_and_wrapping(self):
+        recs = {"r1 desc": "ACGT" * 7, "r2": "GGGTTTAAACCC"}
+        buf = io.StringIO()
+        write_fasta({"r1": recs["r1 desc"], "r2": recs["r2"]}, buf, width=10)
+        lines = buf.getvalue().splitlines()
+        self.assertEqual(lines[0], ">r1")
+        self.assertEqual(len(lines[1]), 10)
+        buf.seek(0)
+        back = dict(parse_fasta(buf))
+        self.assertEqual(back["r1"], "ACGT" * 7)
+        self.assertEqual(back["r2"], "GGGTTTAAACCC")
+
+    def test_header_keeps_first_token_and_blank_lines_skipped(self):
+        text = ">alpha some words\nac gt\n\nTT\n>beta\nGG\n"
+        self.assertEqual(list(parse_fasta(io.StringIO(text))),
+                         [("alpha", "ACGTTT"), ("beta", "GG")])
+
+    def test_orphan_sequence_rejected(self):
+        with self.assertRaises(ValueError):
+            list(parse_fasta(io.StringIO("ACGT\n>x\nA\n")))
+
+
+class KmerTests(unittest.TestCase):
+    def test_plain_counts(self):
+        c = count_kmers("ACGACG", 3)
+        self.assertEqual(c, Counter({"ACG": 2, "CGA": 1, "GAC": 1}))
+
+    def test_ambiguous_windows_skipped(self):
+        c = count_kmers("ACNGT", 2)
+        self.assertEqual(c, Counter({"AC": 1, "GT": 1}))
+
+    def test_canonical_merges_strands(self):
+        c = count_kmers("AAAC" + "GTTT", 4, canonicalise=True)
+        self.assertEqual(c["AAAC"], 2)
+        self.assertNotIn("GTTT", c)
+
+    def test_short_sequence_and_bad_k(self):
+        self.assertEqual(count_kmers("AC", 3), Counter())
+        with self.assertRaises(ValueError):
+            count_kmers("ACGT", 0)
+
+    def test_jaccard_symmetric_under_reverse_complement(self):
+        s = "ATGCCGTAAGCTTACG"
+        self.assertAlmostEqual(jaccard_kmers(s, reverse_complement(s), 5), 1.0)
+
+
+class AlignTests(unittest.TestCase):
+    def test_identical(self):
+        score, x, y = align_global("GATTACA", "GATTACA")
+        self.assertEqual((x, y), ("GATTACA", "GATTACA"))
+        self.assertEqual(score, 14)
+
+    def test_single_deletion(self):
+        score, x, y = align_global("ACGTACGT", "ACGACGT")
+        self.assertEqual(len(x), len(y))
+        self.assertEqual(y.replace("-", ""), "ACGACGT")
+        self.assertEqual(x.replace("-", ""), "ACGTACGT")
+        self.assertEqual(y.count("-"), 1)
+        self.assertEqual(score, 7 * 2 + (-5))
+
+    def test_long_gap_prefers_extension(self):
+        a = "AAAACCCCGGGG"
+        b = "AAAAGGGG"
+        score, x, y = align_global(a, b)
+        self.assertEqual(y, "AAAA----GGGG")
+        self.assertEqual(score, 8 * 2 + (-5) + 3 * (-1))
+
+    def test_score_matches_rescore_on_random_pairs(self):
+        import random
+        rng = random.Random(1729)
+        for _ in range(40):
+            a = "".join(rng.choice("ACGT") for _ in range(rng.randint(0, 14)))
+            b = "".join(rng.choice("ACGT") for _ in range(rng.randint(0, 14)))
+            score, x, y = align_global(a, b)
+            self.assertEqual(x.replace("-", ""), a)
+            self.assertEqual(y.replace("-", ""), b)
+            self.assertEqual(score, rescore(x, y), (a, b, x, y))
+
+    def test_empty_inputs(self):
+        self.assertEqual(align_global("", "")[0], 0)
+        score, x, y = align_global("", "ACG")
+        self.assertEqual((x, y, score), ("---", "ACG", -7))
+
+    def test_identity(self):
+        self.assertAlmostEqual(identity("AC-T", "ACGT"), 0.75)
+        with self.assertRaises(ValueError):
+            identity("A", "AC")
+
+
+if __name__ == "__main__":
+    sys.exit(0 if unittest.main(exit=False).result.wasSuccessful() else 1)
