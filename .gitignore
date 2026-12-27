@@ -1,0 +1,13 @@
+/build
+/models
+.venv
+.cache
+.rocprofv3
+__pycache__
+*.py[cod]
+*.so
+*.egg-info
+.pytest_cache
+.claude
+.zed
+redline.yml
